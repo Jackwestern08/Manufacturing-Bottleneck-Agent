@@ -19,3 +19,6 @@ backgroundColor = "#F4F6F8"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#1B2733"
 font = "sans-serif"
+baseFontSize = 15
+paddingTop = "1rem"
+paddingBottom = "2rem"

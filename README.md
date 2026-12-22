@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 6 in progress.** The app runs from the command line. A dashboard in the browser shows the main results; its chart, comparison table, recommendations and AI investigation are still to come.
+**Status: Milestone 6 in progress.** The app runs from the command line. A dashboard in the browser shows the results, a capacity chart, a station comparison and improvement estimates; its AI investigation is still to come.
 
 - **Validates** the data, and rejects a faulty file with every problem listed.
 - **Ranks** the stations, explains the likely bottleneck and handles ties.
@@ -40,6 +40,19 @@ $py = "$HOME\venvs\bottleneck-agent\Scripts\python.exe"
 ```
 
 Choose an example dataset or upload a CSV of up to 5 MB. Uploads follow the same validation rules as the command line. The page is available only on this computer, and Streamlit's usage statistics are turned off.
+
+The page shows, from top to bottom:
+
+- **Executive summary:** the likely bottleneck, or every tied one.
+- **Capacity chart:** lowest first, bottlenecks in orange. Hover over a bar for details.
+- **Actual output and estimated capacity:** both rates and their difference.
+- **Production, downtime and bottleneck health:** the main numbers. Tied bottlenecks appear side by side.
+- **Station comparison:** all metrics side by side.
+- **Best-case improvement scenarios:** what the line could gain if a bottleneck had no downtime, ran at its ideal cycle time, or made no scrap. It also shows the gain from removing only the largest recorded downtime reason, so that is not confused with removing all downtime.
+
+The scenarios are theoretical upper limits, not predictions. Each one changes one thing and assumes everything else stays the same. The line's estimate is the lowest capacity of any station after the change, so improving only one of two tied bottlenecks gains nothing. The shaded rows improve all tied stations together.
+
+If the ranking is withheld, the chart keeps production order, nothing is highlighted, and no scenarios are shown. The page states the data coverage, such as 3 of 5 stations, and labels totals that are missing stations as partial.
 
 | Shown | Meaning |
 |---|---|
@@ -246,6 +259,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `data/example_*.csv` | Small fictional files that show validation |
 | `config/production_sequence.json` | The physical order of the stations |
 | `src/bottleneck_agent/dashboard.py` | Decides what the dashboard shows |
+| `src/bottleneck_agent/insights.py` | Compares output with capacity, and estimates best-case improvements |
 | `src/bottleneck_agent/data_loader.py` | Opens the CSV, applies the validation rules and returns a table |
 | `src/bottleneck_agent/validation.py` | The rules, and the explanations users see |
 | `src/bottleneck_agent/metrics.py` | The formulas |
@@ -264,6 +278,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
 | `tests/test_insufficient_data.py` | Checks incomplete data, and that it leads to no AI calls |
 | `tests/test_dashboard.py` | Checks the dashboard's numbers, wording, uploads and page |
+| `tests/test_insights.py` | Checks the chart, table, improvement estimates and data coverage |
 | `tests/test_evidence_labels.py` | Checks that "longest" and "lowest" appear only where they are true |
 | `tests/test_tied_bottlenecks.py` | Checks a realistic tie in every report, including the AI's answer form |
 | `tests/test_comparisons.py` | Recreates the real AI's three mistakes, and checks comparisons |
