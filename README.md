@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude is built and tested with simulated replies, but has **not yet been run against the real API**.
+**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude has completed two real investigations. Every number in them was correct, but three comparisons written in sentences were wrong. Python now checks comparisons too; that improvement has been tested with simulated replies, **not yet with the real AI**.
 
 ## Setup (Windows PowerShell)
 
@@ -50,10 +50,10 @@ The model chooses what to look at; Python calculates every number. It can use on
 
 | Tool | Returns |
 |---|---|
-| `get_station_metrics` | All metrics for every station |
+| `get_station_metrics` | All metrics for every station, and the order of stations for each metric |
 | `find_bottleneck` | The ranking, including ties, or the reason it was withheld |
 | `get_downtime(station)` | Minutes by recorded reason |
-| `get_cycle_times(station)` | Ideal and actual, overall and by shift |
+| `get_cycle_times(station)` | Ideal, actual and percentage over ideal, overall and by shift |
 | `get_quality(station)` | Scrap and quality, overall and by shift |
 
 - **Safety:** any other tool name, unknown station or wrong argument is refused with an error the model can read. Nothing is run.
@@ -85,11 +85,30 @@ Never put the key in a project file, a command or a chat. The project uses its o
 
 - **Python decides the bottleneck.** Its result is shown first. If the AI disagrees, the answer is marked and its suggestions are hidden.
 - **Every number is tied to a station and metric.** The AI fills in a form, and Python looks up exactly that value. A real number given for the wrong station is marked `[WRONG]`.
-- **Digits inside sentences are flagged,** because Python cannot tell what they refer to.
+- **Comparisons are checked the same way.** The AI picks a station, a metric and a relation such as "lower than" or "furthest from ideal". Python works out the truth and writes the sentence.
+- **The AI's own sentences are never marked as verified.** They appear in a separate section, even when the number beside them is correct.
 
-These checks do not cover the AI's wording. Numbers written as words, and whether an explanation or suggestion makes sense, still need a person's judgement.
+| Label | Meaning |
+|---|---|
+| `[ok]` | Python calculated the same result |
+| `[WRONG]` | Python calculated something else, which is shown |
+| `[CANNOT VERIFY]` | There is not enough information, such as an unknown production sequence |
+| `[unchecked comparison]` | A sentence that seems to compare things |
+| `[unchecked cause]` | A sentence that seems to explain why something happened |
 
-**Privacy:** station names, shift names, downtime reasons and calculated results are sent to Anthropic. Use fictional data only.
+The two `unchecked` labels come from a list of words. They can miss a claim or flag a harmless sentence, so treat the whole section as unverified. Causes always stay unverified, because this data cannot prove them. Digits inside sentences are also flagged.
+
+**Production sequence**
+
+"Downstream" depends on the physical order of the line, which the app never guesses from the order of CSV rows. It is set in `config/production_sequence.json`:
+
+```json
+{"sequence": ["Cutting", "Welding", "Painting", "Assembly", "Packaging"]}
+```
+
+Edit this file for a different line. If it is missing, or does not include every station in the data, downstream comparisons are marked `[CANNOT VERIFY]`.
+
+**Privacy:** station names, the production sequence, shift names, downtime reasons and calculated results are sent to Anthropic. Use fictional data only.
 
 ## Validation rules
 
@@ -135,6 +154,7 @@ Shift times are in **minutes** and cycle times in **seconds per unit**. Minutes 
 | Performance | (ideal s/unit x units) / (run min x 60) | ratio |
 | Quality | (units - scrapped) / units | ratio |
 | OEE | availability x performance x quality | ratio |
+| Cycle time over ideal | (actual s/unit / ideal s/unit - 1) x 100 | percent |
 | Effective capacity | (run min x 60 / actual s/unit) x quality / (planned min / 60) | good units per planned hour |
 
 To combine shifts, the app totals the raw minutes and units first, then calculates the ratios. Average cycle times are weighted by units produced.
@@ -177,10 +197,13 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `main.py` | The command you run; prints the report |
 | `data/sample_production.csv` | Fictional data: 5 stations, 5 days, 2 shifts |
 | `data/example_*.csv` | Small fictional files that show validation |
+| `config/production_sequence.json` | The physical order of the stations |
 | `src/bottleneck_agent/data_loader.py` | Opens the CSV, applies the validation rules and returns a table |
 | `src/bottleneck_agent/validation.py` | The rules, and the explanations users see |
 | `src/bottleneck_agent/metrics.py` | The formulas |
 | `src/bottleneck_agent/bottleneck.py` | Ranks stations and explains the likely bottleneck |
+| `src/bottleneck_agent/comparisons.py` | Ranks stations on every metric and checks comparisons |
+| `src/bottleneck_agent/sequence.py` | Reads the production sequence |
 | `src/bottleneck_agent/tools.py` | The five tools, and the check that only they can run |
 | `src/bottleneck_agent/agent.py` | The agent loop, step limit and step display |
 | `src/bottleneck_agent/fake_model.py` | The simulated AI |
@@ -190,6 +213,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `tests/conftest.py` | Hides API keys from all tests and blocks internet access |
 | `tests/test_llm_client.py` | Tests the Claude connection using simulated replies |
 | `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
+| `tests/test_comparisons.py` | Recreates the real AI's three mistakes, and checks comparisons |
 | `tests/test_tools.py` | Checks the tools and refused requests |
 | `tests/test_agent.py` | Checks the loop, simulated AI and `--investigate` |
 | `tests/test_bottleneck.py` | Checks the ranking, ties and explanation |

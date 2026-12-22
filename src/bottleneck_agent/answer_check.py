@@ -3,7 +3,11 @@
 Checking numbers inside free-form sentences is unreliable: "95.1%" may be
 correct for one station and wrong for another. So the AI must fill in a form
 instead. Each number comes with its station and metric, and Python looks up
-exactly that value. Python's bottleneck is always the one that counts.
+exactly that value. Comparisons are entered the same way, and Python writes the
+sentence. Python's bottleneck is always the one that counts.
+
+Everything the AI writes in its own words is an interpretation. It is shown
+separately and is never marked as verified, even beside a correct number.
 """
 
 import json
@@ -14,23 +18,34 @@ from decimal import Decimal
 
 import pandas as pd
 
-from bottleneck_agent import metrics
+from bottleneck_agent.comparisons import (
+    METRICS,
+    OVER_IDEAL,
+    RELATIONS,
+    Finding,
+    check_comparison,
+    station_values,
+)
 from bottleneck_agent.tools import find_bottleneck
 
-STATION_METRICS = [
-    "planned_min",
-    "downtime_min",
-    "units",
-    "scrapped",
-    "ideal_cycle_sec",
-    "actual_cycle_sec",
-    "availability",
-    "performance",
-    "quality",
-    "oee",
-    "capacity_per_hour",
-]
+STATION_METRICS = list(METRICS)
 REASON_METRIC = "downtime_reason_min"
+
+# Words that suggest a sentence compares things or explains a cause. No list can
+# catch every phrasing, which is why all interpretations are labelled unverified.
+COMPARISON_WORDS = re.compile(
+    r"\b(than|compared|comparison|versus|vs|above|below|exceeds?|equal|same|similar|ranks?|ranked"
+    r"|most|least|more|less|few(?:er|est)|high(?:er|est)|low(?:er|est)|clos(?:er|est)"
+    r"|f[au]rth(?:er|est)|larg(?:er|est)|small(?:er|est)|great(?:er|est)|big(?:ger|gest)"
+    r"|long(?:er|est)|short(?:er|est)|slow(?:er|est)|fast(?:er|est)|better|best|worse|worst)\b",
+    re.IGNORECASE,
+)
+CAUSE_WORDS = re.compile(
+    r"\b(because|due to|caus(?:e|es|ed|ing)|driv(?:en|es|ing)|leads? to|led to|results? (?:in|from)"
+    r"|explain(?:s|ed)?|reasons?|therefore|so|since|owing to|consistent with|problem is"
+    r"|contribut(?:es?|ed|ing)|responsible)\b",
+    re.IGNORECASE,
+)
 
 
 def _form(properties: dict) -> dict:
@@ -58,7 +73,30 @@ ANSWER_SCHEMA = _form(
                         f"by-shift value. The recorded reason for {REASON_METRIC}.",
                     },
                     "value": {"type": "number"},
-                    "meaning": {"type": "string", "description": "What it suggests, without numbers."},
+                    "meaning": {
+                        "type": "string",
+                        "description": "A short interpretation, without numbers or comparisons.",
+                    },
+                }
+            ),
+        },
+        "comparisons": {
+            "type": "array",
+            "items": _form(
+                {
+                    "station": {"type": "string"},
+                    "metric": {
+                        "type": "string",
+                        "enum": STATION_METRICS,
+                        "description": f"Use {OVER_IDEAL} for closest_to_ideal and "
+                        "furthest_from_ideal.",
+                    },
+                    "relation": {"type": "string", "enum": RELATIONS},
+                    "other_station": {
+                        "type": "string",
+                        "description": "The station compared with, for higher_than, lower_than, "
+                        "equal_to and the downstream relations. Otherwise empty.",
+                    },
                 }
             ),
         },
@@ -84,6 +122,7 @@ class Review:
     ai_stations: list[str]
     agrees: bool
     claims: list[Claim]
+    comparisons: list[Finding]
     suggestions: list[str]
     limitations: str
     loose_numbers: list[str]  # numbers written in sentences, which cannot be checked
@@ -130,7 +169,7 @@ def true_value(data: pd.DataFrame, station: str, metric: str, detail: str) -> fl
         rows = rows[rows["shift"] == detail]
         if rows.empty:
             raise KeyError("this station has no such shift")
-    return float(metrics.summarize_by_station(rows).loc[station, metric])
+    return float(station_values(rows).loc[station, metric])
 
 
 def is_correct(claimed: float, true: float) -> bool:
@@ -147,12 +186,28 @@ def is_correct(claimed: float, true: float) -> bool:
     return digits >= 2 and abs(claimed - true) <= last_place / 2 * (1 + 1e-9)
 
 
-def review_answer(data: pd.DataFrame, answer: str) -> Review:
-    """Compare every part of the answer that can be checked with Python."""
+def review_answer(
+    data: pd.DataFrame, answer: str, sequence: list[str] | None = None
+) -> Review:
+    """Compare every part of the answer that can be checked with Python.
+
+    sequence is the production order, or None if it is unknown.
+    """
     try:
         form = json.loads(answer)
         ai_stations = [str(name) for name in form["bottleneck_stations"]]
         claims = [_check_claim(data, item) for item in form["evidence"]]
+        comparisons = [
+            check_comparison(
+                data,
+                sequence,
+                str(item["station"]),
+                str(item["metric"]),
+                str(item["relation"]),
+                str(item["other_station"]),
+            )
+            for item in form.get("comparisons", [])
+        ]
         suggestions = [str(text) for text in form["suggestions"]]
         limitations = str(form["limitations"])
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -165,6 +220,7 @@ def review_answer(data: pd.DataFrame, answer: str) -> Review:
         ai_stations=ai_stations,
         agrees=sorted(ai_stations) == sorted(stations),
         claims=claims,
+        comparisons=comparisons,
         suggestions=suggestions,
         limitations=limitations,
         loose_numbers=_loose_numbers(data, sentences),
@@ -200,36 +256,73 @@ def _loose_numbers(data: pd.DataFrame, sentences: list[str]) -> list[str]:
     return re.findall(r"\d[\d.,]*\d%?|\d%?", text)
 
 
+def _with_flags(text: str) -> str:
+    """Put a warning in front of a sentence that seems to compare or explain."""
+    flags = ""
+    if COMPARISON_WORDS.search(text):
+        flags += "[unchecked comparison] "
+    if CAUSE_WORDS.search(text):
+        flags += "[unchecked cause] "
+    return flags + text
+
+
 def format_review(review: Review) -> str:
-    """Python's result comes first, then the AI's answer with its check marks."""
+    """Python's result, then what Python checked, then the AI's own words."""
     lines = [f"Python's result (this is the one to use):\n  {review.python_result}", ""]
 
     named = ", ".join(review.ai_stations) or "none named"
     verdict = "agrees with Python" if review.agrees else "DISAGREES WITH PYTHON - do not use"
     lines += [f"AI's bottleneck: {named} ({verdict})", ""]
 
+    lines += ["=== CHECKED BY PYTHON ===", *_checked_lines(review), ""]
+    lines += [
+        "=== AI INTERPRETATION - NOT VERIFIED ===",
+        "The AI's own words. They may be wrong even if the numbers above are correct.",
+        *_interpretation_lines(review),
+    ]
+    return "\n".join(lines)
+
+
+def _checked_lines(review: Review) -> list[str]:
     wrong = sum(claim.problem is not None for claim in review.claims)
-    lines.append(f"AI's evidence, checked by Python ({len(review.claims) - wrong} correct, {wrong} wrong):")
+    lines = [f"Numbers ({len(review.claims) - wrong} correct, {wrong} wrong):"]
     for claim in review.claims:
         mark = "[ok]   " if claim.problem is None else "[WRONG]"
-        lines.append(f"  {mark} {claim.label} = {claim.value:.10g}: {claim.meaning}")
+        lines.append(f"  {mark} {claim.label} = {claim.value:.10g}")
         if claim.problem:
             lines.append(f"          {claim.problem}.")
     if not review.claims:
         lines.append("  None given, so the answer has no numbers behind it.")
-    lines.append("")
+
+    lines.append("Comparisons (sentences written by Python):")
+    for finding in review.comparisons:
+        if finding.status == "ok":
+            lines.append(f"  [ok]    {finding.fact}")
+        elif finding.status == "wrong":
+            lines += [f"  [WRONG] The AI claimed: {finding.claim}.", f"          {finding.fact}"]
+        else:
+            lines += [f"  [CANNOT VERIFY] {finding.claim}.", f"          {finding.fact}"]
+    if not review.comparisons:
+        lines.append("  None given.")
+    return lines
+
+
+def _interpretation_lines(review: Review) -> list[str]:
+    lines = ["Comments on the numbers:"]
+    comments = [f"  - {claim.label}: {_with_flags(claim.meaning)}" for claim in review.claims]
+    lines += comments or ["  None."]
 
     if not review.agrees:
-        lines.append("AI's suggestions are hidden, because its bottleneck does not match Python's.")
+        lines.append("Suggestions are hidden, because the AI's bottleneck does not match Python's.")
     else:
-        lines.append("AI's suggestions (ideas to check, not confirmed causes or fixes):")
-        lines += [f"  - {text}" for text in review.suggestions] or ["  None."]
-        lines += ["", f"Limitations noted by the AI: {review.limitations}"]
+        lines.append("Suggestions (ideas to check, not confirmed causes or fixes):")
+        lines += [f"  - {_with_flags(text)}" for text in review.suggestions] or ["  None."]
+    if review.limitations:
+        lines += ["Limitations noted by the AI:", f"  - {_with_flags(review.limitations)}"]
 
     if review.loose_numbers:
         lines += [
-            "",
             "Warning: the AI also wrote numbers inside sentences, where Python cannot check them: "
             + ", ".join(review.loose_numbers),
         ]
-    return "\n".join(lines)
+    return lines

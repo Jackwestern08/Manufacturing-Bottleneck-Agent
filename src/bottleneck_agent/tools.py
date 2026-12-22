@@ -14,7 +14,7 @@ from types import MappingProxyType
 
 import pandas as pd
 
-from bottleneck_agent import bottleneck, metrics
+from bottleneck_agent import bottleneck, comparisons, metrics
 
 DOWNTIME_NOTE = (
     "These are the reasons recorded in the log, one per shift. "
@@ -38,12 +38,14 @@ def plain(value):
 
 
 def get_station_metrics(data: pd.DataFrame) -> dict:
-    summary = metrics.summarize_by_station(data)
+    values = comparisons.station_values(data)
     return {
         "stations": [
             {"station": name, **{column: plain(value) for column, value in row.items()}}
-            for name, row in summary.iterrows()
-        ]
+            for name, row in values.iterrows()
+        ],
+        "rankings": comparisons.rank_all_metrics(values),
+        "closest_to_furthest_from_ideal_cycle": comparisons.rank_by_ideal_gap(values),
     }
 
 
@@ -103,7 +105,9 @@ def get_downtime(data: pd.DataFrame, station: str) -> dict:
 
 
 def get_cycle_times(data: pd.DataFrame, station: str) -> dict:
-    return _overall_and_by_shift(data, station, ["ideal_cycle_sec", "actual_cycle_sec"])
+    return _overall_and_by_shift(
+        data, station, ["ideal_cycle_sec", "actual_cycle_sec", comparisons.OVER_IDEAL]
+    )
 
 
 def get_quality(data: pd.DataFrame, station: str) -> dict:
@@ -114,7 +118,7 @@ def _overall_and_by_shift(data: pd.DataFrame, station: str, columns: list[str]) 
     """Reuse the station summary for all rows, then again for each shift."""
 
     def pick(rows):
-        summary = metrics.summarize_by_station(rows).loc[station]
+        summary = comparisons.station_values(rows).loc[station]
         return {column: plain(summary[column]) for column in columns}
 
     rows = data[data["station"] == station]
@@ -141,7 +145,7 @@ class Tool:
 TOOLS = MappingProxyType(
     {
         "get_station_metrics": Tool(
-            "All metrics for every station: time, units, cycle times, OEE and capacity.",
+            "All metrics for every station, and the ranking of stations for each metric.",
             get_station_metrics,
         ),
         "find_bottleneck": Tool(
@@ -154,7 +158,7 @@ TOOLS = MappingProxyType(
             needs_station=True,
         ),
         "get_cycle_times": Tool(
-            "One station's ideal and actual cycle times, overall and by shift.",
+            "One station's ideal and actual cycle times and the percentage over ideal, by shift too.",
             get_cycle_times,
             needs_station=True,
         ),

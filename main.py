@@ -10,7 +10,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from bottleneck_agent.agent import format_ending, format_step, run_agent
+from bottleneck_agent.agent import QUESTION, format_ending, format_step, run_agent
 from bottleneck_agent.bottleneck import (
     InsufficientDataError,
     explain_bottleneck,
@@ -19,9 +19,11 @@ from bottleneck_agent.bottleneck import (
 from bottleneck_agent.data_loader import load_production_data
 from bottleneck_agent.fake_model import SIMULATION_NOTICE, FakeModel
 from bottleneck_agent.metrics import summarize_by_station
+from bottleneck_agent.sequence import SequenceError, describe_sequence, load_sequence
 from bottleneck_agent.validation import DataValidationError
 
 SAMPLE_CSV = Path(__file__).parent / "data" / "sample_production.csv"
+SEQUENCE_FILE = Path(__file__).parent / "config" / "production_sequence.json"
 
 
 def format_report(summary) -> str:
@@ -112,25 +114,28 @@ def print_real_investigation(csv_path, data) -> None:
     )
 
     try:
+        sequence = load_sequence(SEQUENCE_FILE)
         model = llm_client.ClaudeModel(llm_client.read_api_key())
-    except llm_client.SetupError as error:
+    except (llm_client.SetupError, SequenceError) as error:
         sys.exit(str(error))
 
     # An unusual character in the AI's text should not crash an older terminal.
     sys.stdout.reconfigure(errors="replace")
+    line = f"Production sequence: {describe_sequence(sequence, data['station'])}."
 
     print(
         f"\n*** REAL AI: {llm_client.MODEL} ***\n"
         f"This costs money: at most about ${llm_client.MAX_COST_USD:.2f}, usually much less.\n"
         "Station names and calculated results are sent to Anthropic. Use fictional data only.\n\n"
-        f"Investigating {csv_path.name} ({len(data)} rows)\n"
+        f"Investigating {csv_path.name} ({len(data)} rows)\n{line}\n"
     )
-    result = run_agent(model, data, on_step=lambda step: print(f"{format_step(step)}\n"))
+    question = f"{QUESTION}\n{line}"
+    result = run_agent(model, data, question, on_step=lambda step: print(f"{format_step(step)}\n"))
 
     try:
         if result.answer is None:
             raise UnreadableAnswer(format_ending(result))
-        print(format_review(review_answer(data, result.answer)))
+        print(format_review(review_answer(data, result.answer, sequence)))
     except UnreadableAnswer as error:
         print(f"{error}\n\nPython's own result:\n  {python_result(data)[1]}")
     print(f"\n{model.usage_summary()}")
