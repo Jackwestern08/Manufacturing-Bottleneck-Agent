@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 1.** The app calculates metrics for each station. Automatic bottleneck ranking and the AI agent are not built yet.
+**Status: Milestone 2.** The app calculates metrics for each station, ranks them and explains the likely bottleneck. The AI agent is not built yet.
 
 ## Setup (Windows PowerShell)
 
@@ -55,9 +55,13 @@ To combine shifts, the app totals the raw minutes and units first, then calculat
 
 **Why not use the lowest OEE?** Performance falls when a station waits, so a fast station beside a slow one can have a low OEE without being the constraint.
 
+**Ties:** stations share a rank when their unrounded capacities match to within one part in a billion, which allows for tiny decimal storage errors.
+
+**Root causes:** the app reports where the line is limited and which capacity inputs stand out. It does not claim why.
+
 ## Known limitation
 
-The loader checks that the columns exist, but not the values in them. Negative numbers or zero units can give wrong or blank results. Milestone 3 covers this.
+The loader checks that the columns exist, but not the values in them. Negative numbers can give wrong results, and a station with zero units in total stops the ranking with an error. Milestone 3 covers this.
 
 ## Files
 
@@ -67,6 +71,8 @@ The loader checks that the columns exist, but not the values in them. Negative n
 | `data/sample_production.csv` | Fictional data: 5 stations, 5 days, 2 shifts |
 | `src/bottleneck_agent/data_loader.py` | Opens the CSV and checks its columns |
 | `src/bottleneck_agent/metrics.py` | The formulas |
+| `src/bottleneck_agent/bottleneck.py` | Ranks stations and explains the likely bottleneck |
+| `tests/test_bottleneck.py` | Checks the ranking, ties and explanation |
 | `tests/test_metrics.py` | Checks the formulas against hand-worked answers |
 | `requirements.txt` | Packages to install |
 | `pyproject.toml` | Project settings |

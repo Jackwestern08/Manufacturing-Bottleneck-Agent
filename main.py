@@ -7,6 +7,7 @@
 import sys
 from pathlib import Path
 
+from bottleneck_agent.bottleneck import explain_bottleneck, find_bottleneck
 from bottleneck_agent.data_loader import load_production_data
 from bottleneck_agent.metrics import summarize_by_station
 
@@ -17,6 +18,7 @@ def format_report(summary) -> str:
     """Turn the raw numbers into a readable table."""
     table = summary.rename(
         columns={
+            "rank": "Rank",
             "planned_min": "Planned (min)",
             "downtime_min": "Down (min)",
             "units": "Units",
@@ -42,10 +44,12 @@ def format_report(summary) -> str:
 def main() -> None:
     csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else SAMPLE_CSV
     data = load_production_data(csv_path)
+    result = find_bottleneck(summarize_by_station(data))
 
-    print(f"\nProduction metrics by station: {csv_path.name} ({len(data)} rows)\n")
-    print(format_report(summarize_by_station(data)))
-    print("\nCapacity = good units per planned hour if the station never had to wait.")
+    print(f"\nStations ranked by capacity, lowest first: {csv_path.name} ({len(data)} rows)\n")
+    print(format_report(result.ranking))
+    print("\nCapacity = good units per planned hour if the station never had to wait.\n")
+    print(explain_bottleneck(result))
 
 
 # This runs main() only when you start this file directly.
