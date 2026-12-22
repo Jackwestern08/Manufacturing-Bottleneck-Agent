@@ -1,0 +1,21 @@
+# Settings Streamlit reads when the dashboard starts. Nothing secret belongs here.
+
+[server]
+address = "localhost"      # only this computer can open the page
+maxUploadSize = 5          # megabytes
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false   # do not send usage statistics to Streamlit
+
+[client]
+showErrorDetails = "none"  # technical details go to the terminal, not the page
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#1F4E79"
+backgroundColor = "#F4F6F8"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1B2733"
+font = "sans-serif"

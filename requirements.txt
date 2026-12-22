@@ -2,6 +2,8 @@
 pandas==3.1.2
 # Real AI (used only with --real-ai)
 anthropic==2.25.0
+# The dashboard
+streamlit==1.69.0
 # Automated tests
 pytest==9.2.0
 # This project itself, so Python can find the code in src/

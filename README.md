@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 5 complete.** The app runs from the command line. A simple web page is planned next.
+**Status: Milestone 6 in progress.** The app runs from the command line. A dashboard in the browser shows the main results; its chart, comparison table, recommendations and AI investigation are still to come.
 
 - **Validates** the data, and rejects a faulty file with every problem listed.
 - **Ranks** the stations, explains the likely bottleneck and handles ties.
@@ -33,7 +33,24 @@ $py = "$HOME\venvs\bottleneck-agent\Scripts\python.exe"
 & $py -m pytest -v               # tests
 ```
 
-Fictional example files to try:
+### Dashboard
+
+```powershell
+& $py -m streamlit run app.py    # opens http://localhost:8501; press Ctrl+C to stop
+```
+
+Choose an example dataset or upload a CSV of up to 5 MB. Uploads follow the same validation rules as the command line. The page is available only on this computer, and Streamlit's usage statistics are turned off.
+
+| Shown | Meaning |
+|---|---|
+| **Actual production** | Counted from the records. Finished good units are the good units that left the last station in the production sequence |
+| **Estimated effective capacity** | What a station could make if it never waited. Not what was produced |
+| **Cumulative station downtime** | Every station's stopped minutes added together, so overlapping stops count more than once |
+| **Production-line downtime** | Not recorded: the data says how long each station stopped, but not when |
+
+### Example files
+
+Fictional files to try:
 
 | File | Shows |
 |---|---|
@@ -223,9 +240,12 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | File | Purpose |
 |---|---|
 | `main.py` | The command you run; prints the report |
+| `app.py` | The dashboard page: layout and colors only |
+| `.streamlit/config.toml` | Dashboard theme and privacy settings |
 | `data/sample_production.csv` | Fictional data: 5 stations, 5 days, 2 shifts |
 | `data/example_*.csv` | Small fictional files that show validation |
 | `config/production_sequence.json` | The physical order of the stations |
+| `src/bottleneck_agent/dashboard.py` | Decides what the dashboard shows |
 | `src/bottleneck_agent/data_loader.py` | Opens the CSV, applies the validation rules and returns a table |
 | `src/bottleneck_agent/validation.py` | The rules, and the explanations users see |
 | `src/bottleneck_agent/metrics.py` | The formulas |
@@ -243,6 +263,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `tests/test_llm_client.py` | Tests the Claude connection using simulated replies |
 | `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
 | `tests/test_insufficient_data.py` | Checks incomplete data, and that it leads to no AI calls |
+| `tests/test_dashboard.py` | Checks the dashboard's numbers, wording, uploads and page |
 | `tests/test_evidence_labels.py` | Checks that "longest" and "lowest" appear only where they are true |
 | `tests/test_tied_bottlenecks.py` | Checks a realistic tie in every report, including the AI's answer form |
 | `tests/test_comparisons.py` | Recreates the real AI's three mistakes, and checks comparisons |
