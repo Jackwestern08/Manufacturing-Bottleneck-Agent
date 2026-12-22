@@ -14,7 +14,7 @@ from types import MappingProxyType
 
 import pandas as pd
 
-from bottleneck_agent import bottleneck, comparisons, metrics
+from bottleneck_agent import bottleneck, comparisons, completeness, metrics
 
 DOWNTIME_NOTE = (
     "These are the reasons recorded in the log, one per shift. "
@@ -37,25 +37,33 @@ def plain(value):
 # --- The five tools ---------------------------------------------------------
 
 
-def get_station_metrics(data: pd.DataFrame) -> dict:
+def get_station_metrics(data: pd.DataFrame, sequence: list[str] | None = None) -> dict:
     values = comparisons.station_values(data)
-    return {
+    result = {
         "stations": [
             {"station": name, **{column: plain(value) for column, value in row.items()}}
             for name, row in values.iterrows()
         ],
-        "rankings": comparisons.rank_all_metrics(values),
-        "closest_to_furthest_from_ideal_cycle": comparisons.rank_by_ideal_gap(values),
     }
+    # Without the whole line, "the lowest station" could be one that is not here.
+    if completeness.missing_stations(sequence, data["station"]):
+        return result
+
+    rankings = comparisons.rank_all_metrics(values)
+    if completeness.withheld_result(data, sequence):
+        rankings = [item for item in rankings if item["metric"] != "capacity_per_hour"]
+    result["rankings"] = rankings
+    result["closest_to_furthest_from_ideal_cycle"] = comparisons.rank_by_ideal_gap(values)
+    return result
 
 
-def find_bottleneck(data: pd.DataFrame) -> dict:
+def find_bottleneck(data: pd.DataFrame, sequence: list[str] | None = None) -> dict:
     """Report the ranking. "status" says how the result should be read."""
-    try:
-        result = bottleneck.find_bottleneck(metrics.summarize_by_station(data))
-    except bottleneck.InsufficientDataError as error:
+    withheld = completeness.withheld_result(data, sequence)
+    if withheld:
         # Not a tool failure: "we cannot tell" is a real and useful answer.
-        return {"status": "withheld", "reason": str(error)}
+        return withheld
+    result = bottleneck.find_bottleneck(metrics.summarize_by_station(data))
 
     if len(result.ranking) == 1:
         status = "single_station"
@@ -139,6 +147,7 @@ class Tool:
     description: str  # the model reads this to decide when to use the tool
     function: Callable[..., dict]
     needs_station: bool = False
+    uses_sequence: bool = False  # supplied by the app, never by the model
 
 
 # The approved list. MappingProxyType makes it read-only while the app runs.
@@ -147,10 +156,12 @@ TOOLS = MappingProxyType(
         "get_station_metrics": Tool(
             "All metrics for every station, and the ranking of stations for each metric.",
             get_station_metrics,
+            uses_sequence=True,
         ),
         "find_bottleneck": Tool(
             "Rank stations by effective capacity and report the lowest, including ties.",
             find_bottleneck,
+            uses_sequence=True,
         ),
         "get_downtime": Tool(
             "One station's downtime by recorded reason. Reasons are not confirmed root causes.",
@@ -183,14 +194,17 @@ def describe_tools() -> list[dict]:
     ]
 
 
-def run_tool(data: pd.DataFrame, name: str, arguments: dict) -> dict:
+def run_tool(
+    data: pd.DataFrame, name: str, arguments: dict, sequence: list[str] | None = None
+) -> dict:
     """Run one approved tool. Always returns a result or an error, never crashes.
 
     Success: {"ok": True, "result": {...}}    Failure: {"ok": False, "error": "..."}
     """
     try:
         tool = _check_request(data, name, arguments)
-        return {"ok": True, "result": tool.function(data, **arguments)}
+        extra = {"sequence": sequence} if tool.uses_sequence else {}
+        return {"ok": True, "result": tool.function(data, **arguments, **extra)}
     except ToolError as error:
         return {"ok": False, "error": str(error)}
     except Exception as error:  # a bug in a tool should not end the investigation

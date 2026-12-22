@@ -11,11 +11,8 @@ import sys
 from pathlib import Path
 
 from bottleneck_agent.agent import QUESTION, format_ending, format_step, run_agent
-from bottleneck_agent.bottleneck import (
-    InsufficientDataError,
-    explain_bottleneck,
-    find_bottleneck,
-)
+from bottleneck_agent.bottleneck import explain_bottleneck, find_bottleneck
+from bottleneck_agent.completeness import format_withheld, sequence_warnings, withheld_result
 from bottleneck_agent.data_loader import load_production_data
 from bottleneck_agent.fake_model import SIMULATION_NOTICE, FakeModel
 from bottleneck_agent.metrics import summarize_by_station
@@ -87,22 +84,55 @@ def main() -> None:
             "No metrics were calculated. Fix the rows above and run again."
         )
 
+    try:
+        sequence = load_sequence(SEQUENCE_FILE)
+    except SequenceError as error:
+        sys.exit(str(error))
+
     if arguments.real_ai:
-        print_real_investigation(csv_path, data)
+        # Checked first: an incomplete file needs no API key and costs nothing.
+        withheld = withheld_result(data, sequence)
+        if withheld:
+            print_skipped_investigation(csv_path, data, sequence, withheld)
+        else:
+            print_real_investigation(csv_path, data, sequence)
     elif arguments.investigate:
-        print_investigation(csv_path, data)
+        print_investigation(csv_path, data, sequence)
     else:
-        print_report(csv_path, data)
+        print_report(csv_path, data, sequence)
 
 
-def print_investigation(csv_path, data) -> None:
+def print_warnings(data, sequence) -> None:
+    for warning in sequence_warnings(data, sequence):
+        print(f"{warning}\n")
+
+
+def print_investigation(csv_path, data, sequence) -> None:
     """Run the agent, showing each tool request and result as it happens."""
     print(f"\n{SIMULATION_NOTICE}\n\nInvestigating {csv_path.name} ({len(data)} rows)\n")
-    result = run_agent(FakeModel(), data, on_step=lambda step: print(f"{format_step(step)}\n"))
+    print_warnings(data, sequence)
+    result = run_agent(
+        FakeModel(),
+        data,
+        on_step=lambda step: print(f"{format_step(step)}\n"),
+        sequence=sequence,
+    )
     print(format_ending(result))
 
 
-def print_real_investigation(csv_path, data) -> None:
+def print_skipped_investigation(csv_path, data, sequence, withheld) -> None:
+    """Give Python's conclusion instead of paying an AI that could contradict it."""
+    print(
+        "\n*** REAL AI SKIPPED ***\n"
+        "Python cannot rank this data, so the AI was not contacted.\n\n"
+        f"{csv_path.name} ({len(data)} rows)\n"
+    )
+    print_warnings(data, sequence)
+    print(format_withheld(withheld))
+    print("\nAPI calls: 0. Tokens: 0 in, 0 out.\nEstimated cost: $0.0000.")
+
+
+def print_real_investigation(csv_path, data, sequence) -> None:
     """Like print_investigation, but paid, and every claim is checked by Python."""
     # Imported here so that the free commands never load the AI package.
     from bottleneck_agent import llm_client
@@ -114,9 +144,8 @@ def print_real_investigation(csv_path, data) -> None:
     )
 
     try:
-        sequence = load_sequence(SEQUENCE_FILE)
         model = llm_client.ClaudeModel(llm_client.read_api_key())
-    except (llm_client.SetupError, SequenceError) as error:
+    except llm_client.SetupError as error:
         sys.exit(str(error))
 
     # An unusual character in the AI's text should not crash an older terminal.
@@ -129,26 +158,34 @@ def print_real_investigation(csv_path, data) -> None:
         "Station names and calculated results are sent to Anthropic. Use fictional data only.\n\n"
         f"Investigating {csv_path.name} ({len(data)} rows)\n{line}\n"
     )
+    print_warnings(data, sequence)
     question = f"{QUESTION}\n{line}"
-    result = run_agent(model, data, question, on_step=lambda step: print(f"{format_step(step)}\n"))
+    result = run_agent(
+        model,
+        data,
+        question,
+        on_step=lambda step: print(f"{format_step(step)}\n"),
+        sequence=sequence,
+    )
 
     try:
         if result.answer is None:
             raise UnreadableAnswer(format_ending(result))
         print(format_review(review_answer(data, result.answer, sequence)))
     except UnreadableAnswer as error:
-        print(f"{error}\n\nPython's own result:\n  {python_result(data)[1]}")
+        print(f"{error}\n\nPython's own result:\n  {python_result(data, sequence)[1]}")
     print(f"\n{model.usage_summary()}")
 
 
-def print_report(csv_path, data) -> None:
+def print_report(csv_path, data, sequence) -> None:
     summary = summarize_by_station(data)
-    try:
+    withheld = withheld_result(data, sequence)
+    if withheld:
+        result = None
+        explanation = format_withheld(withheld)
+    else:
         result = find_bottleneck(summary)
         explanation = explain_bottleneck(result)
-    except InsufficientDataError as error:
-        result = None
-        explanation = f"Bottleneck ranking withheld.\n{error}"
 
     if result is None or len(summary) == 1:  # one station has nothing to rank against
         title, table = "Metrics by station (not ranked)", summary
@@ -156,6 +193,7 @@ def print_report(csv_path, data) -> None:
         title, table = "Stations ranked by capacity, lowest first", result.ranking
 
     print(f"\n{title}: {csv_path.name} ({len(data)} rows)\n")
+    print_warnings(data, sequence)
     print(format_report(table))
     print("\nCapacity = good units per planned hour if the station never had to wait.")
     if summary.isna().any(axis=None):

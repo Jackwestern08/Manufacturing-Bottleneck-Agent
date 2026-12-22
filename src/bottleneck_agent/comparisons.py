@@ -11,6 +11,7 @@ import pandas as pd
 
 from bottleneck_agent import metrics
 from bottleneck_agent.bottleneck import is_tied
+from bottleneck_agent.completeness import missing_stations
 from bottleneck_agent.sequence import sequence_for
 
 OVER_IDEAL = "cycle_over_ideal_pct"
@@ -122,6 +123,9 @@ def check_comparison(
         known = sequence_for(sequence, values.index)
         if known is None:
             return Finding("cannot verify", claim, "The production sequence is unknown.")
+        missing = missing_stations(sequence, values.index)
+        if missing:
+            return Finding("cannot verify", claim, f"There is no data for: {', '.join(missing)}.")
         group = [name for name in known[known.index(other) + 1 :] if name in values.index]
         where = f" downstream of {other}"
         if station not in group:

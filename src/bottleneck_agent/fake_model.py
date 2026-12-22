@@ -6,6 +6,7 @@ given: every station name and number in its answer comes from a tool result.
 """
 
 from bottleneck_agent.agent import ModelReply, ToolCall
+from bottleneck_agent.completeness import format_withheld
 
 SIMULATION_NOTICE = (
     "*** SIMULATED AI ***\n"
@@ -35,7 +36,7 @@ class FakeModel:
         found = ranking["result"]
         if found["status"] == "withheld":
             return _answer("No bottleneck is named, because there is not enough data.",
-                           found["reason"])
+                           format_withheld(found))
         capacity = f"{found['capacity_per_hour']:.2f} good units/hr"
         if found["status"] == "single_station":
             return _answer(f"The data has only one station, {found['lowest_capacity_stations'][0]} "

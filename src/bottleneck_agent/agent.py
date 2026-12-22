@@ -65,11 +65,12 @@ def run_agent(
     question: str = QUESTION,
     max_steps: int = MAX_STEPS,
     on_step: Callable[[Step], None] | None = None,
+    sequence: list[str] | None = None,
 ) -> Investigation:
     """Run an investigation. One step is one reply from the model.
 
     on_step is an optional function called after each tool runs, so progress
-    can be displayed as it happens.
+    can be displayed as it happens. sequence is the production order, if known.
     """
     if max_steps < 1:
         raise ValueError("max_steps must be at least 1.")
@@ -87,7 +88,7 @@ def run_agent(
 
         if reply.tool_call is not None:
             call = reply.tool_call
-            outcome = run_tool(data, call.name, call.arguments)
+            outcome = run_tool(data, call.name, call.arguments, sequence)
             messages.append({"role": "tool_request", "name": call.name, "arguments": call.arguments})
             messages.append({"role": "tool_result", "name": call.name, "content": outcome})
 
@@ -149,5 +150,7 @@ def _show(value) -> str:
     if isinstance(value, float):
         return f"{round(value, 3):.10g}"
     if isinstance(value, list):
-        return ", ".join(_show(item) for item in value) or "none"
+        items = [_show(item) for item in value]
+        sentences = all(item.endswith(".") for item in items)
+        return (" " if sentences else ", ").join(items) or "none"
     return str(value).replace("\n", " ")

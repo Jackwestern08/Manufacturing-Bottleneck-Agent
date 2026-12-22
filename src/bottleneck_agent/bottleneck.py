@@ -36,6 +36,12 @@ def is_tied(first: float, second: float) -> bool:
     return math.isclose(first, second, rel_tol=TIE_TOLERANCE)
 
 
+def stations_without_capacity(summary: pd.DataFrame) -> list[str]:
+    return [
+        name for name, value in summary["capacity_per_hour"].items() if not math.isfinite(value)
+    ]
+
+
 def rank_stations(summary: pd.DataFrame) -> pd.DataFrame:
     """Sort stations by capacity, lowest first, and add a rank column.
 
@@ -44,9 +50,7 @@ def rank_stations(summary: pd.DataFrame) -> pd.DataFrame:
     if summary.empty:
         raise InsufficientDataError("There are no stations to rank.")
 
-    unusable = [
-        name for name, value in summary["capacity_per_hour"].items() if not math.isfinite(value)
-    ]
+    unusable = stations_without_capacity(summary)
     if unusable:
         raise InsufficientDataError(
             f"Capacity could not be calculated for: {', '.join(unusable)}.\n"

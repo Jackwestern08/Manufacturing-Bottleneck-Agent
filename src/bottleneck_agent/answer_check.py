@@ -8,6 +8,9 @@ sentence. Python's bottleneck is always the one that counts.
 
 Everything the AI writes in its own words is an interpretation. It is shown
 separately and is never marked as verified, even beside a correct number.
+
+If Python withholds the ranking, none of the AI's words are shown at all.
+main.py does not even contact the AI then, so this is a second safeguard.
 """
 
 import json
@@ -26,6 +29,7 @@ from bottleneck_agent.comparisons import (
     check_comparison,
     station_values,
 )
+from bottleneck_agent.completeness import format_withheld, withheld_result
 from bottleneck_agent.tools import find_bottleneck
 
 STATION_METRICS = list(METRICS)
@@ -126,15 +130,18 @@ class Review:
     suggestions: list[str]
     limitations: str
     loose_numbers: list[str]  # numbers written in sentences, which cannot be checked
+    withheld: dict | None = None  # Python's explanation, if it withheld the ranking
 
 
 class UnreadableAnswer(ValueError):
     """The AI's answer does not follow the form."""
 
 
-def python_result(data: pd.DataFrame) -> tuple[list[str], str]:
+def python_result(
+    data: pd.DataFrame, sequence: list[str] | None = None
+) -> tuple[list[str], str]:
     """Python's own bottleneck stations (empty if none) and a sentence about it."""
-    found = find_bottleneck(data)
+    found = find_bottleneck(data, sequence)
     if found["status"] == "withheld":
         return [], "No bottleneck named: there is not enough data to rank the stations."
     if found["status"] == "single_station":
@@ -213,7 +220,7 @@ def review_answer(
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise UnreadableAnswer("The AI's answer was not in the required format.") from error
 
-    stations, sentence = python_result(data)
+    stations, sentence = python_result(data, sequence)
     sentences = [*(claim.meaning for claim in claims), *suggestions, limitations]
     return Review(
         python_result=sentence,
@@ -224,6 +231,7 @@ def review_answer(
         suggestions=suggestions,
         limitations=limitations,
         loose_numbers=_loose_numbers(data, sentences),
+        withheld=withheld_result(data, sequence),
     )
 
 
@@ -268,6 +276,9 @@ def _with_flags(text: str) -> str:
 
 def format_review(review: Review) -> str:
     """Python's result, then what Python checked, then the AI's own words."""
+    if review.withheld:
+        return _format_withheld_review(review)
+
     lines = [f"Python's result (this is the one to use):\n  {review.python_result}", ""]
 
     named = ", ".join(review.ai_stations) or "none named"
@@ -280,6 +291,28 @@ def format_review(review: Review) -> str:
         "The AI's own words. They may be wrong even if the numbers above are correct.",
         *_interpretation_lines(review),
     ]
+    return "\n".join(lines)
+
+
+def _format_withheld_review(review: Review) -> str:
+    """Show no AI wording at all, because any of it could hint at a bottleneck.
+
+    Searching for phrases such as "likely candidate" would miss other wordings.
+    """
+    confirmed = [claim for claim in review.claims if claim.problem is None]
+    lines = [
+        f"Python's result (this is the one to use):\n  {review.python_result}",
+        "",
+        format_withheld(review.withheld),
+        "",
+        "=== NUMBERS CONFIRMED BY PYTHON ===",
+        *([f"  [ok]    {claim.label} = {claim.value:.10g}" for claim in confirmed] or ["  None."]),
+        "",
+        "The AI's comments, comparisons and suggestions are hidden, because no station can be",
+        "named as the bottleneck.",
+    ]
+    if len(confirmed) < len(review.claims):
+        lines.append(f"Unconfirmed numbers also hidden: {len(review.claims) - len(confirmed)}.")
     return "\n".join(lines)
 
 

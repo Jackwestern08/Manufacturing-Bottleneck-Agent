@@ -211,7 +211,11 @@ def test_downstream_cannot_be_verified_without_a_complete_sequence(sequence):
     text = report(
         PAINTING_DATA, "Painting", comparisons=[comparison(*claim)], sequence=sequence
     )
-    assert "[CANNOT VERIFY] Packaging has the lowest" in text
+    if sequence == ["Other", "Line"]:  # nothing matches: no ranking, so no AI claims are shown
+        assert "ranking withheld" in text
+        assert "Packaging has the lowest" not in text
+    else:
+        assert "[CANNOT VERIFY] Packaging has the lowest" in text
 
 
 def test_other_comparisons_do_not_need_a_sequence():
@@ -376,10 +380,11 @@ def test_real_ai_is_told_the_sequence(monkeypatch, capsys, tmp_path, path, seque
         def usage_summary(self):
             return ""
 
-    if path is None:  # a line whose stations are not in the sequence file
+    if path is None:  # a full line, plus a station that is not in the sequence file
         path = tmp_path / "other.csv"
-        text = WELDING_FILE.read_text(encoding="utf-8").replace("Cutting", "Sawing")
-        path.write_text(text, encoding="utf-8")
+        text = WELDING_FILE.read_text(encoding="utf-8")
+        extra = [row.replace("Cutting", "Sawing") for row in text.splitlines() if "Cutting" in row]
+        path.write_text("\n".join([text.rstrip("\n"), *extra]), encoding="utf-8")
     monkeypatch.setenv(llm_client.KEY_NAME, "sk-ant-not-a-real-key")
     monkeypatch.setattr(llm_client, "ClaudeModel", RecordingModel)
     monkeypatch.setattr(sys, "argv", ["main.py", str(path), "--investigate", "--real-ai"])

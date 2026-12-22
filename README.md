@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude has completed two real investigations. Every number in them was correct, but three comparisons written in sentences were wrong. Python now checks comparisons too; that improvement has been tested with simulated replies, **not yet with the real AI**.
+**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude has been run live several times. Those runs revealed mistakes in Claude's wording even though its numbers were correct, so Python now also checks comparisons and withholds AI text when the data is incomplete. The incomplete-data safeguards have been tested with simulated replies only.
 
 ## Setup (Windows PowerShell)
 
@@ -30,8 +30,9 @@ Fictional example files to try:
 | File | Shows |
 |---|---|
 | `data/sample_production.csv` | A normal, valid file |
-| `data/example_zero_production.csv` | A valid file with a shift that made nothing |
-| `data/example_insufficient.csv` | A valid file with too little data to rank |
+| `data/example_zero_production_full_line.csv` | A full line with a shift that made nothing, which can still be ranked |
+| `data/example_zero_production.csv` | Valid rows, but two stations are missing, so nothing is ranked |
+| `data/example_insufficient.csv` | Missing stations, and a station with unknown capacity |
 | `data/example_painting_bottleneck.csv` | A valid file with a different bottleneck |
 | `data/example_invalid.csv` | A file that is rejected, with every problem listed |
 
@@ -76,6 +77,7 @@ Never put the key in a project file, a command or a chat. The project uses its o
 
 **Spending protection**
 
+- If Python cannot rank the data, the AI is never contacted: no key is needed, and the cost is zero.
 - Before each call, the app works out the most it could cost and stops if the investigation could pass **$0.05**.
 - Automatic retries are off, so one failure means one attempt.
 - Replies are limited to 4,000 tokens and investigations to 10 steps.
@@ -84,6 +86,7 @@ Never put the key in a project file, a command or a chat. The project uses its o
 **Checking the AI's answer**
 
 - **Python decides the bottleneck.** Its result is shown first. If the AI disagrees, the answer is marked and its suggestions are hidden.
+- **No AI wording is shown if the ranking is withheld.** The AI is skipped in that case. If an answer ever arrived anyway, only numbers confirmed by Python would be shown.
 - **Every number is tied to a station and metric.** The AI fills in a form, and Python looks up exactly that value. A real number given for the wrong station is marked `[WRONG]`.
 - **Comparisons are checked the same way.** The AI picks a station, a metric and a relation such as "lower than" or "furthest from ideal". Python works out the truth and writes the sentence.
 - **The AI's own sentences are never marked as verified.** They appear in a separate section, even when the number beside them is correct.
@@ -106,7 +109,14 @@ The two `unchecked` labels come from a list of words. They can miss a claim or f
 {"sequence": ["Cutting", "Welding", "Painting", "Assembly", "Packaging"]}
 ```
 
-Edit this file for a different line. If it is missing, or does not include every station in the data, downstream comparisons are marked `[CANNOT VERIFY]`.
+Edit this file for a different line. Station names must match the CSV exactly, including capital letters.
+
+| Data compared with the sequence | Result |
+|---|---|
+| A configured station has no data | Warning, and the ranking is withheld |
+| A station is not in the sequence | Warning. Downstream claims cannot be verified |
+| No station name matches the sequence | Warning, and the ranking is withheld: the data may be from a different line, or use different names. Each station's own metrics are still shown |
+| There is no sequence file | Warning. Missing stations cannot be detected, and downstream claims cannot be verified |
 
 **Privacy:** station names, the production sequence, shift names, downtime reasons and calculated results are sent to Anthropic. Use fictional data only.
 
@@ -141,7 +151,16 @@ This check assumes one unit is processed at a time. If a station runs several ma
 
 **Zero-production shifts** are valid when scrap is also 0. Their planned time and downtime still count. A metric that cannot be calculated is shown as `n/a`, never as an invented number.
 
-**Ranking is withheld** if any station's capacity cannot be calculated, because that station could be the real bottleneck.
+**Ranking is withheld** if a station in the production sequence has no data, or if any station's capacity cannot be calculated. That station could be the real bottleneck. Python then writes the conclusion and next steps itself.
+
+**Downtime is not the same as unknown capacity.** A station that was down all shift lost production time, but that does not show how much it can make while running:
+
+| Station | Downtime | Capacity |
+|---|---|---|
+| Down all the time | Known | Unknown |
+| Had time to run, but made nothing | Known | Unknown, and the data does not say why it made nothing |
+| Down part of the time, but made some units | Known | Can be calculated |
+| No rows | Unknown | Unknown |
 
 ## Formulas and units
 
@@ -185,9 +204,9 @@ To combine shifts, the app totals the raw minutes and units first, then calculat
 
 Validation finds impossible data, not data that is merely wrong or suspicious. The app does not detect:
 
-- A misspelled station name, which is treated as a separate station.
+- A misspelled station name, if no production sequence is configured.
 - Invalid dates, or the same date written in two formats.
-- Shifts missing from the file, or a station with very few shifts compared with the others.
+- Individual shifts missing from the file, or a station with very few shifts compared with the others.
 - Production slightly above the possible maximum, within the tolerance.
 
 ## Files
@@ -203,6 +222,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `src/bottleneck_agent/metrics.py` | The formulas |
 | `src/bottleneck_agent/bottleneck.py` | Ranks stations and explains the likely bottleneck |
 | `src/bottleneck_agent/comparisons.py` | Ranks stations on every metric and checks comparisons |
+| `src/bottleneck_agent/completeness.py` | Decides whether to withhold the ranking, and writes the conclusion and next steps |
 | `src/bottleneck_agent/sequence.py` | Reads the production sequence |
 | `src/bottleneck_agent/tools.py` | The five tools, and the check that only they can run |
 | `src/bottleneck_agent/agent.py` | The agent loop, step limit and step display |
@@ -213,6 +233,7 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `tests/conftest.py` | Hides API keys from all tests and blocks internet access |
 | `tests/test_llm_client.py` | Tests the Claude connection using simulated replies |
 | `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
+| `tests/test_insufficient_data.py` | Checks incomplete data, and that it leads to no AI calls |
 | `tests/test_comparisons.py` | Recreates the real AI's three mistakes, and checks comparisons |
 | `tests/test_tools.py` | Checks the tools and refused requests |
 | `tests/test_agent.py` | Checks the loop, simulated AI and `--investigate` |
