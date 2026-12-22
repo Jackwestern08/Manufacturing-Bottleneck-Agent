@@ -11,6 +11,10 @@ from pathlib import Path
 
 import streamlit as st
 
+from bottleneck_agent.agent import MAX_STEPS
+from bottleneck_agent.answer_check import Claim, Review, visible_interpretation
+from bottleneck_agent.comparisons import METRICS, show
+
 from bottleneck_agent.dashboard import (
     BOTTLENECK_SERIES,
     EXAMPLES,
@@ -23,11 +27,23 @@ from bottleneck_agent.dashboard import (
 )
 from bottleneck_agent.data_loader import load_production_data
 from bottleneck_agent.insights import ASSUMPTIONS
+from bottleneck_agent.investigation import (
+    LAUNCH_LIMIT_USD,
+    RUN_LIMIT_USD,
+    Investigator,
+    Run,
+    Usage,
+    describe_step,
+    fingerprint,
+    shared_investigator,
+)
 from bottleneck_agent.sequence import SequenceError, load_sequence
 from bottleneck_agent.validation import DataValidationError
 
 PROJECT = Path(__file__).parent
 SEQUENCE_FILE = PROJECT / "config" / "production_sequence.json"
+
+SIMULATED, REAL = "Simulated AI (free)", "Real AI: Claude Haiku 5.5 (paid)"
 
 ORANGE, GREY = "#C2410C", "#7C8E9D"  # orange is used only for bottlenecks
 
@@ -69,6 +85,18 @@ STYLE = """
            overflow-wrap: anywhere; }
 .grid tr.strong td { background: #EAF0F5; font-weight: 600; }
 .problems td:nth-child(2), .scenarios td:nth-child(3), .scenarios td:nth-child(6) { white-space: nowrap; }
+.st-key-investigate { background: #FFFFFF; }
+.stamp { display: inline-block; border-radius: 4px; padding: 1px 8px; font-size: 0.74rem; font-weight: 700;
+         color: #FFFFFF; background: #1F4E79; }
+.stamp.unverified { background: #FFFFFF; color: #6B4700; border: 1px dashed #B7791F; }
+.words { background: #FFFFFF; border: 1px dashed #B7791F; border-radius: 6px; padding: 10px 16px;
+         font-size: 0.88rem; overflow-wrap: anywhere; }
+.words h3 { font-size: 0.88rem; margin: 8px 0 2px; padding: 0; }
+.words ul { margin: 0 0 0 16px; padding: 0; }
+.checks td:first-child { overflow-wrap: break-word; }
+.steps { margin: 0; padding: 0 0 0 20px; font-size: 0.88rem; }
+ul.steps { list-style: none; padding: 0; }
+.jump { font-size: 0.9rem; color: #1F4E79; font-weight: 600; }
 .about dt { font-weight: 600; font-size: 0.88rem; margin-top: 6px; }
 .about dd { margin: 0; font-size: 0.86rem; color: #465561; }
 </style>
@@ -285,6 +313,285 @@ def draw_scenarios(dashboard: Dashboard) -> None:
     )
 
 
+# --- AI investigation --------------------------------------------------------
+# The AI's words are escaped like the names in a file: they are only plain text.
+
+
+def begin_investigation(investigator: Investigator, data, sequence, dataset, ticket, box) -> None:
+    """Runs only when the button is clicked, with the data shown beside that button."""
+    real = st.session_state.get("ai") == REAL
+    if real and not st.session_state.get(box):
+        refused = "Tick the box to confirm the cost first. Nothing was started."
+    else:
+        refused = investigator.start(data, sequence, dataset, real, ticket)
+    st.session_state["refused"] = refused
+
+
+def draw_investigation(dashboard: Dashboard, data, sequence, dataset: str) -> None:
+    investigator = shared_investigator()
+    code = fingerprint(data, sequence)
+    st.html('<div id="ai-investigation"></div>')
+    draw_heading("AI investigation", "The AI chooses what to look at. Python calculates and checks.")
+
+    if dashboard.withheld:
+        draw_notice(
+            "AI investigation is not available for this data. Python cannot rank the stations, so "
+            "an AI could only guess. No AI is contacted. Cost: $0."
+        )
+        draw_history(investigator, code)
+        return
+
+    draw_controls(investigator, data, sequence, dataset, code)
+    if investigator.current:
+        draw_progress(investigator.current)
+
+    results = investigator.finished_for(code)
+    if results:
+        run = results[0]
+        if len(results) > 1:
+            run = st.selectbox(
+                "Investigations of this data",
+                results,
+                format_func=lambda item: f"{run_name(item)}, {item.started:%H:%M:%S}",
+                key=f"shown_{code}_{len(results)}",  # a new result is shown first
+            )
+        draw_run(run, dashboard, investigator)
+    draw_history(investigator, code)
+
+
+def draw_controls(investigator: Investigator, data, sequence, dataset: str, code: str) -> None:
+    ticket = len(investigator.runs)
+    # A new name gives a new, empty box after every run and for every dataset.
+    box = f"confirm_{code}_{ticket}"
+    ready = investigator.current is None
+
+    with st.container(border=True, key="investigate", gap="small"):
+        choice = st.radio(
+            "Which AI should investigate?",
+            [SIMULATED, REAL],
+            captions=[
+                "Follows fixed rules on this computer. It is not a real AI.",
+                f"Costs at most about ${RUN_LIMIT_USD:.2f} each time, usually much less.",
+            ],
+            horizontal=True,
+            key="ai",
+        )
+        if choice == REAL:
+            ready = draw_payment(investigator, code, box) and ready
+        st.button(
+            "Investigate",
+            type="primary",
+            icon=":material/search:",
+            width=260,
+            disabled=not ready,
+            on_click=begin_investigation,
+            args=(investigator, data, sequence, dataset, ticket, box),
+        )
+        if refused := st.session_state.pop("refused", None):
+            draw_notice(refused)
+
+
+def draw_payment(investigator: Investigator, code: str, box: str) -> bool:
+    """Explain the cost and ask for confirmation. Return True if a paid run may start."""
+    from bottleneck_agent import llm_client  # loaded only if someone chooses real AI
+
+    spending = investigator.spending
+    try:
+        llm_client.read_api_key()
+    except llm_client.SetupError as error:
+        draw_notice(f"{str(error).splitlines()[0]} The README explains how. Nothing was sent.")
+        return False
+    if not spending.can_start():
+        draw_notice(
+            f"The ${LAUNCH_LIMIT_USD:.2f} limit for this launch leaves no room for another "
+            "investigation. Restart the app only if you want to allow more spending."
+        )
+        return False
+
+    st.caption(
+        f"API key found. Station names and calculated results are sent to Anthropic, so use "
+        f"fictional data only. Used since the app started: \\${spending.spent_usd:.4f} of "
+        f"\\${LAUNCH_LIMIT_USD:.2f}, shared by all tabs."
+    )
+    if any(run.real for run in investigator.finished_for(code)):
+        draw_notice("Real AI already investigated this data. The result is below. A new run costs more.")
+    return st.checkbox("I understand that this investigation costs money", key=box)
+
+
+@st.fragment(run_every=0.5)
+def draw_progress(run: Run) -> None:
+    """Redraws only itself, twice a second. It looks at the investigation, never starts one."""
+    if run.finished:
+        st.rerun()  # draw the whole page once more, now with the result
+    steps = list(run.steps)
+    with st.status(f"Investigating {run.dataset}", expanded=True):
+        st.progress(
+            min(len(steps) / MAX_STEPS, 1.0),
+            text=f"{len(steps)} steps done, at most {MAX_STEPS}. You can keep using the page.",
+        )
+        done = "".join(f"<li>\u2713 {escape(describe_step(step))}</li>" for step in steps)
+        st.html(f'<ul class="steps">{done}<li>... Waiting for the AI\'s next step</li></ul>')
+
+
+def run_name(run: Run) -> str:
+    return f"{run.number}. {'Real AI' if run.real else 'Simulated AI'}"
+
+
+def draw_run(run: Run, dashboard: Dashboard, investigator: Investigator) -> None:
+    kind = "Claude Haiku 5.5" if run.real else "SIMULATED: fixed rules, not a real AI"
+    draw_heading("Findings", f"{kind}. Investigation {run.number}, started at {run.started:%H:%M:%S}.")
+    if run.review:
+        draw_cards(finding_cards(run.review, dashboard), "wide")
+        if not run.review.agrees:
+            draw_notice("The AI disagrees with Python. Use Python's result, not the AI's.")
+    else:
+        draw_notice(run.problem)
+
+    draw_usage(run, investigator)
+    if run.review:
+        draw_evidence(run.review)
+    if dashboard.recommendations:
+        draw_heading("Recommended checks", "Written by Python from its own numbers. Gains are theoretical.")
+        draw_grid(
+            ["Station", "What to do", "Why", "Line gain (good units/hr)"],
+            [[item.station, item.action, item.basis, item.gain] for item in dashboard.recommendations],
+            name="checks",
+        )
+    if run.review:
+        draw_interpretation(run.review)
+    with st.expander(f"Investigation steps ({len(run.steps)})"):
+        items = "".join(f"<li>{escape(describe_step(step))}</li>" for step in run.steps)
+        st.html(f'<ol class="steps">{items}</ol>')
+
+
+def finding_cards(review: Review, dashboard: Dashboard) -> list[Card]:
+    correct = sum(claim.problem is None for claim in review.claims)
+    true = sum(finding.status == "ok" for finding in review.comparisons)
+    named = " and ".join(review.ai_stations) or "None named"
+    return [
+        dashboard.summary[0],  # Python's own result always comes first
+        Card(
+            "The AI's answer",
+            named,
+            "",
+            short="Agrees with Python" if review.agrees else "DISAGREES with Python: do not use",
+        ),
+        Card(
+            "Checked by Python",
+            f"{correct + true} of {len(review.claims) + len(review.comparisons)}",
+            "",
+            unit="claims correct",
+            short=f"Numbers: {len(review.claims)}. Comparisons: {len(review.comparisons)}",
+        ),
+    ]
+
+
+def cost_text(usage: Usage) -> str:
+    extra = f" + up to ${usage.unconfirmed_usd:.4f}" if usage.unconfirmed_usd else ""
+    return f"${usage.cost_usd:.4f}{extra}"
+
+
+def draw_usage(run: Run, investigator: Investigator) -> None:
+    usage, spending = run.usage, investigator.spending
+    note = "The Claude Console shows the actual bill" if run.real else "The simulation is free"
+    if usage.unconfirmed_usd:
+        note = "A failed call may also be billed"
+    draw_cards(
+        [
+            Card("API calls", str(usage.calls), "", short="Messages sent to Anthropic"),
+            Card("Tokens sent", f"{usage.input_tokens:,}", "", short="Text the AI read"),
+            Card("Tokens received", f"{usage.output_tokens:,}", "", short="Text and thinking"),
+            Card("Estimated cost", cost_text(usage), "", short=note),
+            Card(
+                "Used since launch",
+                f"${spending.spent_usd:.4f}",
+                "",
+                short=f"Limit ${LAUNCH_LIMIT_USD:.2f}, shared by all tabs",
+            ),
+        ]
+    )
+
+
+def evidence_name(claim: Claim) -> str:
+    name = METRICS[claim.metric][0] if claim.metric in METRICS else "recorded downtime"
+    return f"{name} ({claim.detail})" if claim.detail else name
+
+
+def draw_evidence(review: Review) -> None:
+    st.html('<span class="stamp">PYTHON VERIFICATION</span>')
+    rows = []
+    for claim in review.claims:
+        name = evidence_name(claim)
+        if claim.problem:
+            rows.append(["WRONG", claim.station, name, f"{claim.value:.10g}", claim.problem])
+        else:
+            unit = claim.metric if claim.metric in METRICS else "downtime_min"
+            rows.append(["Correct", claim.station, name, show(unit, claim.value), "Same"])
+    if rows:
+        draw_grid(["Check", "Station", "Evidence", "The AI's number", "Python's result"], rows)
+    else:
+        draw_notice("The AI gave no numbers, so nothing supports its answer.")
+
+    labels = {"ok": "Correct", "wrong": "WRONG"}
+    rows = [
+        [
+            labels.get(finding.status, "Cannot verify"),
+            finding.fact if finding.status == "ok" else f"The AI claimed: {finding.claim}. Python's result: {finding.fact}",
+        ]
+        for finding in review.comparisons
+    ]
+    if rows:
+        draw_grid(["Check", "Comparison (sentence written by Python)"], rows)
+
+
+def draw_interpretation(review: Review) -> None:
+    shown = visible_interpretation(review)
+    if shown is None:
+        return
+    st.html('<span class="stamp unverified">AI INTERPRETATION: NOT VERIFIED</span>')
+
+    def bullets(title: str, items: list[str]) -> str:
+        rows = "".join(f"<li>{escape(text)}</li>" for text in items or ["None."])
+        return f"<h3>{escape(title)}</h3><ul>{rows}</ul>"
+
+    text = "The AI's own words. They may be wrong even if the numbers above are correct."
+    if shown.suggestions is None:
+        text += "<h3>Suggestions are hidden, because the AI named the wrong bottleneck.</h3>"
+    else:
+        text += bullets("Suggestions (ideas to check, not confirmed fixes)", shown.suggestions)
+    comments = [f"{claim.station}, {evidence_name(claim)}: {words}" for claim, words in shown.comments]
+    text += bullets("Comments on the numbers", comments)
+    if shown.limitations:
+        text += bullets("Limitations noted by the AI", [shown.limitations])
+    if review.loose_numbers:
+        numbers = ", ".join(review.loose_numbers)
+        text += bullets("Numbers in sentences, which Python cannot check", [numbers])
+    st.html(f'<div class="words">{text}</div>')
+
+
+def draw_history(investigator: Investigator, code: str) -> None:
+    """List every run, but show findings only for the data that is on the page."""
+    runs = list(investigator.runs)
+    if not runs:
+        return
+    rows = []
+    for run in reversed(runs):
+        status = "Running" if not run.finished else "Finished" if run.review else "Incomplete"
+        tokens = f"{run.usage.input_tokens:,} / {run.usage.output_tokens:,}"
+        current = "Yes" if run.fingerprint == code else "No"
+        rows.append(
+            [run_name(run), f"{run.started:%H:%M:%S}", run.dataset, current, status]
+            + [str(run.usage.calls), tokens, cost_text(run.usage)]
+        )
+    with st.expander(f"Investigation history ({len(runs)})"):
+        draw_grid(
+            ["Run", "Started", "Dataset", "Data shown now", "Status", "API calls"]
+            + ["Tokens in / out", "Estimated cost"],
+            rows,
+        )
+        st.caption("Kept until the app is closed. Choose a dataset again to see its findings.")
+
+
 def draw_help(dashboard: Dashboard) -> None:
     """Full explanations of everything shown, for anyone who wants them."""
     cards = [*dashboard.summary, *dashboard.comparison]
@@ -331,7 +638,7 @@ def draw_sidebar_sequence(sequence: list[str] | None) -> None:
     st.sidebar.caption("The order parts move through the line, from config/production_sequence.json.")
 
 
-def draw_dashboard(dashboard: Dashboard) -> None:
+def draw_dashboard(dashboard: Dashboard, data, sequence, dataset: str) -> None:
     for warning in dashboard.warnings:
         draw_notice(warning)
     if dashboard.withheld:
@@ -365,6 +672,7 @@ def draw_dashboard(dashboard: Dashboard) -> None:
     draw_table(dashboard)
     if dashboard.scenarios:
         draw_scenarios(dashboard)
+    draw_investigation(dashboard, data, sequence, dataset)
     draw_help(dashboard)
 
 
@@ -395,9 +703,10 @@ def main() -> None:
         return
 
     dashboard = build_dashboard(data, sequence)
+    st.sidebar.html('<a class="jump" href="#ai-investigation" target="_self">Go to AI investigation</a>')
     draw_banner(dataset, dashboard.coverage)
     with st.container(gap="xsmall"):
-        draw_dashboard(dashboard)
+        draw_dashboard(dashboard, data, sequence, dataset)
 
 
 main()

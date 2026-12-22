@@ -89,6 +89,16 @@ class Section:
 
 
 @dataclass
+class Recommendation:
+    """Something to check on the shop floor, with the numbers that point to it."""
+
+    station: str
+    action: str
+    basis: str
+    gain: str  # theoretical
+
+
+@dataclass
 class Coverage:
     """How much of the configured line the data covers."""
 
@@ -123,6 +133,7 @@ class Dashboard:
     scenarios: list[Scenario] = field(default_factory=list)
     downtime_scenarios: list[Scenario] = field(default_factory=list)  # one reason, not all
     first_checks: list[str] = field(default_factory=list)
+    recommendations: list[Recommendation] = field(default_factory=list)
 
     @property
     def all_scenarios(self) -> list[Scenario]:
@@ -182,6 +193,11 @@ def build_dashboard(data: pd.DataFrame, sequence: list[str] | None) -> Dashboard
         downtime_scenarios=by_reason,
         first_checks=[
             _first_check(stations, scenarios, by_reason, largest, name) for name in named
+        ],
+        recommendations=[
+            item
+            for name in named
+            for item in _recommendations(stations.loc[name], scenarios, by_reason, largest, name)
         ],
     )
 
@@ -375,6 +391,53 @@ def _compare_gains(scenarios, by_reason, reason: DowntimeReason, name: str) -> s
     return (
         f"{gain} if all {total} were eliminated, but {one.gain_text.lower()} if only its largest "
         f"recorded reason, {names} ({part}), were eliminated."
+    )
+
+
+def _recommendations(station, scenarios, by_reason, largest, name) -> list[Recommendation]:
+    """Checks for one bottleneck, starting with the largest theoretical gain."""
+    options = [
+        item
+        for item in scenarios
+        if item.stations == [name]
+        and not is_tied(item.station_capacity, station["capacity_per_hour"])
+    ]
+    options.sort(key=lambda item: item.station_capacity, reverse=True)
+    return [_recommend(station, item, by_reason, largest.get(name), name) for item in options]
+
+
+def _recommend(station, option: Scenario, by_reason, reason, name: str) -> Recommendation:
+    def gain(text: str) -> str:
+        # Only a tie gives no gain: another station is just as slow.
+        return text if option.line_gain else "None unless every tied station improves"
+
+    if option.change == NO_DOWNTIME:
+        [one] = [item for item in by_reason if item.stations == [name]]
+        names = " or ".join(f'"{text}"' for text in reason.names)
+        return Recommendation(
+            name,
+            f"Start with stops recorded as {names}. Check the maintenance log, and watch the "
+            "next one to find out what really happens.",
+            f"{option.removed_min:,.0f} min of downtime, of which {one.removed_min:,.0f} min were "
+            f"recorded as {names}",
+            gain(
+                f"{option.gain_text} without any downtime, {one.gain_text.lower()} without the "
+                "stops recorded this way"
+            ),
+        )
+    if option.change == IDEAL_CYCLE:
+        return Recommendation(
+            name,
+            "Time several cycles, note where the time goes, and check how the ideal time was set.",
+            f"{station['actual_cycle_sec']:.1f} s per unit, with an ideal of "
+            f"{station['ideal_cycle_sec']:.1f} s",
+            gain(f"{option.gain_text} at the ideal cycle time"),
+        )
+    return Recommendation(
+        name,
+        "Sort the scrapped units by type of defect, and look at the most frequent type first.",
+        f"{station['scrapped']:,.0f} units scrapped",
+        gain(f"{option.gain_text} without any scrap"),
     )
 
 

@@ -118,6 +118,9 @@ class Claim:
     value: float
     meaning: str
     problem: str | None  # None means it matches
+    station: str = ""
+    metric: str = ""
+    detail: str = ""
 
 
 @dataclass
@@ -252,7 +255,7 @@ def _check_claim(data: pd.DataFrame, item: dict) -> Claim:
         problem = error.args[0]
 
     label = f"{station} {metric}" + (f" [{detail}]" if detail else "")
-    return Claim(label, value, str(item["meaning"]), problem)
+    return Claim(label, value, str(item["meaning"]), problem, station, metric, detail)
 
 
 def _loose_numbers(data: pd.DataFrame, sentences: list[str]) -> list[str]:
@@ -340,18 +343,41 @@ def _checked_lines(review: Review) -> list[str]:
     return lines
 
 
-def _interpretation_lines(review: Review) -> list[str]:
-    lines = ["Comments on the numbers:"]
-    comments = [f"  - {claim.label}: {_with_flags(claim.meaning)}" for claim in review.claims]
-    lines += comments or ["  None."]
+@dataclass
+class Interpretation:
+    """The AI's own words that may be shown. Always label them as not verified."""
 
-    if not review.agrees:
+    comments: list[tuple[Claim, str]]
+    suggestions: list[str] | None  # None means hidden, because the AI's bottleneck is wrong
+    limitations: str
+
+
+def visible_interpretation(review: Review) -> Interpretation | None:
+    """The one rule for which AI wording may be shown, on the page and in the terminal.
+
+    None means show none of it, because the ranking is withheld.
+    """
+    if review.withheld:
+        return None
+    return Interpretation(
+        comments=[(claim, _with_flags(claim.meaning)) for claim in review.claims],
+        suggestions=[_with_flags(text) for text in review.suggestions] if review.agrees else None,
+        limitations=_with_flags(review.limitations) if review.limitations else "",
+    )
+
+
+def _interpretation_lines(review: Review) -> list[str]:
+    shown = visible_interpretation(review)
+    lines = ["Comments on the numbers:"]
+    lines += [f"  - {claim.label}: {text}" for claim, text in shown.comments] or ["  None."]
+
+    if shown.suggestions is None:
         lines.append("Suggestions are hidden, because the AI's bottleneck does not match Python's.")
     else:
         lines.append("Suggestions (ideas to check, not confirmed causes or fixes):")
-        lines += [f"  - {_with_flags(text)}" for text in review.suggestions] or ["  None."]
-    if review.limitations:
-        lines += ["Limitations noted by the AI:", f"  - {_with_flags(review.limitations)}"]
+        lines += [f"  - {text}" for text in shown.suggestions] or ["  None."]
+    if shown.limitations:
+        lines += ["Limitations noted by the AI:", f"  - {shown.limitations}"]
 
     if review.loose_numbers:
         lines += [

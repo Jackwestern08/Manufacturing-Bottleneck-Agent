@@ -5,6 +5,8 @@ without paying for a model. Like a real model, it sees only the messages it is
 given: every station name and number in its answer comes from a tool result.
 """
 
+import json
+
 from bottleneck_agent.agent import ModelReply, ToolCall
 from bottleneck_agent.completeness import format_withheld
 
@@ -51,6 +53,90 @@ class FakeModel:
                     return ModelReply(tool_call=ToolCall(name, {"station": station}))
 
         return _answer(*_conclusion(found, capacity, outcomes))
+
+
+class FakeFormModel(FakeModel):
+    """The same fixed rules, but it answers with the form a real AI must fill in.
+
+    The dashboard uses it, so that simulated and real answers go through exactly
+    the same checks and appear in the same layout.
+    """
+
+    def next_reply(self, messages: list[dict], tools: list[dict]) -> ModelReply:
+        reply = super().next_reply(messages, tools)
+        if reply.answer is None:
+            return reply
+        return ModelReply(answer=json.dumps(_fill_in_form(_outcomes_so_far(messages))))
+
+
+def _fill_in_form(outcomes: dict) -> dict:
+    ranking = outcomes[("find_bottleneck", None)]
+    found = ranking["result"] if ranking["ok"] else {"status": "error"}
+    lowest = found.get("lowest_capacity_stations", [])
+    named = lowest if found["status"] in ("found", "tied") else []
+    form = {
+        "bottleneck_stations": named,
+        "evidence": [],
+        "comparisons": [],
+        "suggestions": [],
+        "limitations": "The records show what was logged, not why it happened.",
+    }
+
+    def add_evidence(station, metric, value, meaning, detail=""):
+        form["evidence"].append(
+            {
+                "station": station,
+                "metric": metric,
+                "detail": detail,
+                "value": value,
+                "meaning": meaning,
+            }
+        )
+
+    def add_comparison(station, metric, relation, other):
+        form["comparisons"].append(
+            {"station": station, "metric": metric, "relation": relation, "other_station": other}
+        )
+
+    for station in lowest:
+        add_evidence(
+            station,
+            "capacity_per_hour",
+            found["capacity_per_hour"],
+            "Estimated good output per planned hour if the station never waits.",
+        )
+    for station in named[1:]:
+        add_comparison(named[0], "capacity_per_hour", "equal_to", station)
+    for station in found.get("next_stations", [])[:1]:
+        if named:
+            add_comparison(named[0], "capacity_per_hour", "lower_than", station)
+
+    for station in named[:MAX_DETAILED_STATIONS]:
+        downtime, cycle, quality = (outcomes[(name, station)]["result"] for name in DETAIL_TOOLS)
+        if downtime["recorded_reasons"]:
+            top = downtime["recorded_reasons"][0]
+            add_evidence(
+                station, "downtime_min", downtime["downtime_min"], "Planned time that was lost."
+            )
+            add_evidence(
+                station,
+                "downtime_reason_min",
+                top["minutes"],
+                "What was logged for these stops.",
+                top["reason"],
+            )
+            form["suggestions"].append(
+                f"Watch the next stop recorded as {top['reason']} at {station}, and check the "
+                "maintenance log."
+            )
+        over = cycle["cycle_over_ideal_pct"]
+        add_evidence(station, "cycle_over_ideal_pct", over, "Distance from the ideal cycle time.")
+        if over > 0:
+            form["suggestions"].append(f"Time several cycles at {station} and note each delay.")
+        add_evidence(station, "quality", quality["quality"], "Share of units that were good.")
+        if quality["scrapped"]:
+            form["suggestions"].append(f"Sort the scrapped units at {station} by defect type.")
+    return form
 
 
 def _answer(*paragraphs: str) -> ModelReply:
