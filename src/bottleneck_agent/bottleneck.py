@@ -16,6 +16,10 @@ import pandas as pd
 TIE_TOLERANCE = 1e-9
 
 
+class InsufficientDataError(ValueError):
+    """Raised when the stations cannot be compared fairly."""
+
+
 @dataclass
 class BottleneckResult:
     """The answer, kept as data so that a report, a test or an AI can use it."""
@@ -38,13 +42,17 @@ def rank_stations(summary: pd.DataFrame) -> pd.DataFrame:
     Tied stations share a rank, as in sport: 1, 1, 3.
     """
     if summary.empty:
-        raise ValueError("There are no stations to rank.")
+        raise InsufficientDataError("There are no stations to rank.")
 
     unusable = [
         name for name, value in summary["capacity_per_hour"].items() if not math.isfinite(value)
     ]
     if unusable:
-        raise ValueError(f"Capacity could not be calculated for: {', '.join(unusable)}")
+        raise InsufficientDataError(
+            f"Capacity could not be calculated for: {', '.join(unusable)}.\n"
+            "A station needs at least one shift with production to estimate its capacity.\n"
+            "Any station left out could be the real bottleneck, so none are ranked."
+        )
 
     ranking = summary.sort_values("capacity_per_hour")
 

@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 2.** The app calculates metrics for each station, ranks them and explains the likely bottleneck. The AI agent is not built yet.
+**Status: Milestone 3.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. The AI agent is not built yet.
 
 ## Setup (Windows PowerShell)
 
@@ -21,6 +21,48 @@ $py = "$HOME\venvs\bottleneck-agent\Scripts\python.exe"
 & $py main.py path\to\file.csv   # your own data, with the same columns
 & $py -m pytest -v               # tests
 ```
+
+Fictional example files to try:
+
+| File | Shows |
+|---|---|
+| `data/sample_production.csv` | A normal, valid file |
+| `data/example_zero_production.csv` | A valid file with a shift that made nothing |
+| `data/example_insufficient.csv` | A valid file with too little data to rank |
+| `data/example_invalid.csv` | A file that is rejected, with every problem listed |
+
+## Validation rules
+
+One problem rejects the whole file, and every problem found is listed with its row and column. Row numbers match Excel, with the header as row 1. The app never corrects or skips data.
+
+| Check | Rejected when |
+|---|---|
+| Structure | a required column is missing or repeated, a row has too many or too few values, or there is no data |
+| Missing values | a cell is blank (see the two exceptions below) |
+| Numbers | text, NaN, infinity, a negative number, or a fraction of a unit |
+| Planned time | 0 minutes |
+| Downtime | longer than planned time, or equal to it while units were produced |
+| Cycle times | 0 seconds |
+| Production | more units than run time and actual cycle time allow, beyond the tolerance below |
+| Scrap | more than units produced |
+| Duplicates | the same date, shift and station appear twice |
+
+Two blanks are allowed: `actual_cycle_time_sec` when no units were produced, and `downtime_reason` when downtime is 0.
+
+**Impossible production** uses this limit:
+
+```
+maximum units = (planned min - downtime min) x 60 / actual cycle time in seconds
+rejected if units produced > maximum units x 1.05 + 1
+```
+
+The 5% allows for rounded measurements, and the extra unit for a part already in progress when the shift began. The 5% is a judgement call, set by `OUTPUT_TOLERANCE` in `validation.py`. For cycle times under about 10 seconds, record decimals: rounding to a whole second can shift the result by more than 5%.
+
+This check assumes one unit is processed at a time. If a station runs several machines in parallel, enter the average time between finished units as its cycle time.
+
+**Zero-production shifts** are valid when scrap is also 0. Their planned time and downtime still count. A metric that cannot be calculated is shown as `n/a`, never as an invented number.
+
+**Ranking is withheld** if any station's capacity cannot be calculated, because that station could be the real bottleneck.
 
 ## Formulas and units
 
@@ -59,9 +101,14 @@ To combine shifts, the app totals the raw minutes and units first, then calculat
 
 **Root causes:** the app reports where the line is limited and which capacity inputs stand out. It does not claim why.
 
-## Known limitation
+## Known limitations
 
-The loader checks that the columns exist, but not the values in them. Negative numbers can give wrong results, and a station with zero units in total stops the ranking with an error. Milestone 3 covers this.
+Validation finds impossible data, not data that is merely wrong or suspicious. The app does not detect:
+
+- A misspelled station name, which is treated as a separate station.
+- Invalid dates, or the same date written in two formats.
+- Shifts missing from the file, or a station with very few shifts compared with the others.
+- Production slightly above the possible maximum, within the tolerance.
 
 ## Files
 
@@ -69,10 +116,15 @@ The loader checks that the columns exist, but not the values in them. Negative n
 |---|---|
 | `main.py` | The command you run; prints the report |
 | `data/sample_production.csv` | Fictional data: 5 stations, 5 days, 2 shifts |
-| `src/bottleneck_agent/data_loader.py` | Opens the CSV and checks its columns |
+| `data/example_*.csv` | Small fictional files that show validation |
+| `src/bottleneck_agent/data_loader.py` | Opens the CSV, applies the validation rules and returns a table |
+| `src/bottleneck_agent/validation.py` | The rules, and the explanations users see |
 | `src/bottleneck_agent/metrics.py` | The formulas |
 | `src/bottleneck_agent/bottleneck.py` | Ranks stations and explains the likely bottleneck |
 | `tests/test_bottleneck.py` | Checks the ranking, ties and explanation |
+| `tests/test_data_loader.py` | Checks each validation rule |
+| `tests/test_zero_production.py` | Checks undefined metrics and withheld rankings |
+| `tests/test_main.py` | Runs the whole app on the example files |
 | `tests/test_metrics.py` | Checks the formulas against hand-worked answers |
 | `requirements.txt` | Packages to install |
 | `pyproject.toml` | Project settings |

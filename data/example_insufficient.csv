@@ -1,0 +1,4 @@
+date,shift,station,planned_minutes,downtime_minutes,downtime_reason,ideal_cycle_time_sec,actual_cycle_time_sec,units_produced,units_scrapped
+2026-02-02,Day,Cutting,480,20,Blade change,30,32,500,5
+2026-02-02,Day,Welding,480,480,Robot fault,45,,0,0
+2026-02-02,Day,Packaging,480,15,Label jam,25,26,400,2
