@@ -2,17 +2,21 @@
 
     python main.py                  uses the sample data
     python main.py path\\to\\file.csv  uses your own file
+    python main.py --investigate    runs the simulated AI investigation
 """
 
+import argparse
 import sys
 from pathlib import Path
 
+from bottleneck_agent.agent import format_ending, format_step, run_agent
 from bottleneck_agent.bottleneck import (
     InsufficientDataError,
     explain_bottleneck,
     find_bottleneck,
 )
 from bottleneck_agent.data_loader import load_production_data
+from bottleneck_agent.fake_model import SIMULATION_NOTICE, FakeModel
 from bottleneck_agent.metrics import summarize_by_station
 from bottleneck_agent.validation import DataValidationError
 
@@ -48,8 +52,19 @@ def format_report(summary) -> str:
     return table.to_string(formatters=formats, line_width=200, na_rep="n/a")
 
 
+def read_arguments() -> argparse.Namespace:
+    """Read what the user typed after "python main.py"."""
+    parser = argparse.ArgumentParser(description="Find the likely bottleneck in production data.")
+    parser.add_argument("csv_path", nargs="?", type=Path, default=SAMPLE_CSV, help="your CSV file")
+    parser.add_argument(
+        "--investigate", action="store_true", help="run a simulated AI investigation (free, offline)"
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
-    csv_path = Path(sys.argv[1]) if len(sys.argv) > 1 else SAMPLE_CSV
+    arguments = read_arguments()
+    csv_path = arguments.csv_path
 
     # sys.exit(message) prints the message and tells the terminal the run failed.
     try:
@@ -63,6 +78,20 @@ def main() -> None:
             "No metrics were calculated. Fix the rows above and run again."
         )
 
+    if arguments.investigate:
+        print_investigation(csv_path, data)
+    else:
+        print_report(csv_path, data)
+
+
+def print_investigation(csv_path, data) -> None:
+    """Run the agent, showing each tool request and result as it happens."""
+    print(f"\n{SIMULATION_NOTICE}\n\nInvestigating {csv_path.name} ({len(data)} rows)\n")
+    result = run_agent(FakeModel(), data, on_step=lambda step: print(f"{format_step(step)}\n"))
+    print(format_ending(result))
+
+
+def print_report(csv_path, data) -> None:
     summary = summarize_by_station(data)
     try:
         result = find_bottleneck(summary)

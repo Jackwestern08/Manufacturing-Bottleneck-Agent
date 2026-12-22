@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 3.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. The AI agent is not built yet.
+**Status: Milestone 4.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a **simulated** AI. No real AI model is connected yet.
 
 ## Setup (Windows PowerShell)
 
@@ -19,6 +19,8 @@ py -3.12 -m venv "$HOME\venvs\bottleneck-agent"
 $py = "$HOME\venvs\bottleneck-agent\Scripts\python.exe"
 & $py main.py                    # sample data
 & $py main.py path\to\file.csv   # your own data, with the same columns
+& $py main.py --investigate      # simulated AI investigation
+& $py examples\step_limit_demo.py   # an agent being stopped at its limit
 & $py -m pytest -v               # tests
 ```
 
@@ -29,7 +31,33 @@ Fictional example files to try:
 | `data/sample_production.csv` | A normal, valid file |
 | `data/example_zero_production.csv` | A valid file with a shift that made nothing |
 | `data/example_insufficient.csv` | A valid file with too little data to rank |
+| `data/example_painting_bottleneck.csv` | A valid file with a different bottleneck |
 | `data/example_invalid.csv` | A file that is rejected, with every problem listed |
+
+## The agent
+
+```
+send the question, tool list and history to the model
+  -> it asks for a tool: run it, display it, add the result to the history, repeat
+  -> it gives an answer: stop
+  -> 10 steps used: stop, with no conclusion
+```
+
+**The AI is simulated.** `FakeModel` follows fixed rules and is not intelligent. It exists so that the loop and tools can be tested for free. It learns everything from tool results, so different data leads to a different investigation.
+
+The model chooses what to look at; Python calculates every number. It can use only these five read-only tools:
+
+| Tool | Returns |
+|---|---|
+| `get_station_metrics` | All metrics for every station |
+| `find_bottleneck` | The ranking, including ties, or the reason it was withheld |
+| `get_downtime(station)` | Minutes by recorded reason |
+| `get_cycle_times(station)` | Ideal and actual, overall and by shift |
+| `get_quality(station)` | Scrap and quality, overall and by shift |
+
+- **Safety:** any other tool name, unknown station or wrong argument is refused with an error the model can read. Nothing is run.
+- **Tied bottlenecks:** all tied stations are named. The simulated AI examines the first two in detail, to stay within the step limit, and lists any it skipped.
+- **Recorded reasons are not root causes:** "Robot fault" is what someone logged for a shift. It does not say why the robot failed, and each shift has room for only one reason.
 
 ## Validation rules
 
@@ -121,6 +149,12 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `src/bottleneck_agent/validation.py` | The rules, and the explanations users see |
 | `src/bottleneck_agent/metrics.py` | The formulas |
 | `src/bottleneck_agent/bottleneck.py` | Ranks stations and explains the likely bottleneck |
+| `src/bottleneck_agent/tools.py` | The five tools, and the check that only they can run |
+| `src/bottleneck_agent/agent.py` | The agent loop, step limit and step display |
+| `src/bottleneck_agent/fake_model.py` | The simulated AI |
+| `examples/step_limit_demo.py` | Shows a stuck agent being stopped |
+| `tests/test_tools.py` | Checks the tools and refused requests |
+| `tests/test_agent.py` | Checks the loop, simulated AI and `--investigate` |
 | `tests/test_bottleneck.py` | Checks the ranking, ties and explanation |
 | `tests/test_data_loader.py` | Checks each validation rule |
 | `tests/test_zero_production.py` | Checks undefined metrics and withheld rankings |
