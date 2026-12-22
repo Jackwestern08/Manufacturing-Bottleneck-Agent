@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bottleneck-agent"
+version = "0.1.0"
+description = "Finds and explains manufacturing bottlenecks"
+requires-python = ">=3.12"
+
+# Our code lives in src/, so tell Python to look there.
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

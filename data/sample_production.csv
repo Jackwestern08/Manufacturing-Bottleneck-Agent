@@ -1,0 +1,51 @@
+date,shift,station,planned_minutes,downtime_minutes,downtime_reason,ideal_cycle_time_sec,actual_cycle_time_sec,units_produced,units_scrapped
+2026-01-05,Day,Cutting,480,25,Blade change,30,32,486,6
+2026-01-05,Day,Welding,480,60,Robot fault,45,50,480,24
+2026-01-05,Day,Painting,480,25,Nozzle cleaning,40,41,456,7
+2026-01-05,Day,Assembly,480,30,Missing parts,38,40,449,4
+2026-01-05,Day,Packaging,480,25,Label jam,25,26,445,3
+2026-01-05,Night,Cutting,480,15,Material shortage,30,31,512,7
+2026-01-05,Night,Welding,480,45,Wire feed jam,45,50,505,22
+2026-01-05,Night,Painting,480,30,Nozzle cleaning,40,43,483,11
+2026-01-05,Night,Assembly,480,20,Missing parts,38,40,472,5
+2026-01-05,Night,Packaging,480,10,Label jam,25,26,467,2
+2026-01-06,Day,Cutting,480,25,Material shortage,30,33,497,7
+2026-01-06,Day,Welding,480,55,Fixture changeover,45,50,490,25
+2026-01-06,Day,Painting,480,30,Nozzle cleaning,40,43,465,11
+2026-01-06,Day,Assembly,480,25,Tool calibration,38,41,454,6
+2026-01-06,Day,Packaging,480,10,Label jam,25,27,448,1
+2026-01-06,Night,Cutting,480,30,Material shortage,30,31,510,7
+2026-01-06,Night,Welding,480,45,Wire feed jam,45,51,503,23
+2026-01-06,Night,Painting,480,35,Color change,40,44,480,8
+2026-01-06,Night,Assembly,480,15,Tool calibration,38,42,472,6
+2026-01-06,Night,Packaging,480,10,Label jam,25,27,466,2
+2026-01-07,Day,Cutting,480,30,Material shortage,30,33,489,5
+2026-01-07,Day,Welding,480,70,Fixture changeover,45,49,484,26
+2026-01-07,Day,Painting,480,35,Nozzle cleaning,40,41,458,10
+2026-01-07,Day,Assembly,480,20,Tool calibration,38,40,448,6
+2026-01-07,Day,Packaging,480,25,Box shortage,25,27,442,1
+2026-01-07,Night,Cutting,480,25,Blade change,30,32,480,7
+2026-01-07,Night,Welding,480,55,Wire feed jam,45,52,473,26
+2026-01-07,Night,Painting,480,40,Nozzle cleaning,40,42,447,7
+2026-01-07,Night,Assembly,480,20,Missing parts,38,40,440,4
+2026-01-07,Night,Packaging,480,15,Box shortage,25,27,436,1
+2026-01-08,Day,Cutting,480,25,Material shortage,30,31,494,6
+2026-01-08,Day,Welding,480,65,Wire feed jam,45,49,488,23
+2026-01-08,Day,Painting,480,45,Color change,40,44,465,10
+2026-01-08,Day,Assembly,480,15,Tool calibration,38,42,455,4
+2026-01-08,Day,Packaging,480,10,Label jam,25,27,451,1
+2026-01-08,Night,Cutting,480,15,Blade change,30,31,475,6
+2026-01-08,Night,Welding,480,65,Robot fault,45,51,469,23
+2026-01-08,Night,Painting,480,25,Nozzle cleaning,40,44,446,8
+2026-01-08,Night,Assembly,480,25,Tool calibration,38,41,438,5
+2026-01-08,Night,Packaging,480,10,Box shortage,25,27,433,2
+2026-01-09,Day,Cutting,480,20,Blade change,30,33,493,5
+2026-01-09,Day,Welding,480,55,Fixture changeover,45,50,488,23
+2026-01-09,Day,Painting,480,30,Color change,40,42,465,12
+2026-01-09,Day,Assembly,480,15,Tool calibration,38,39,453,6
+2026-01-09,Day,Packaging,480,20,Box shortage,25,26,447,2
+2026-01-09,Night,Cutting,480,25,Blade change,30,33,480,6
+2026-01-09,Night,Welding,480,75,Robot fault,45,50,474,25
+2026-01-09,Night,Painting,480,30,Nozzle cleaning,40,44,449,9
+2026-01-09,Night,Assembly,480,15,Missing parts,38,41,440,5
+2026-01-09,Night,Packaging,480,15,Box shortage,25,27,435,2

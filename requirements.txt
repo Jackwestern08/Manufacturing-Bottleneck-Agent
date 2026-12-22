@@ -1,0 +1,6 @@
+# Tables and calculations
+pandas==3.1.2
+# Automated tests
+pytest==9.2.0
+# This project itself, so Python can find the code in src/
+-e .
