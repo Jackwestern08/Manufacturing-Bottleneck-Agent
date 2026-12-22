@@ -2,7 +2,15 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude has been run live several times. Those runs revealed mistakes in Claude's wording even though its numbers were correct, so Python now also checks comparisons and withholds AI text when the data is incomplete. The incomplete-data safeguards have been tested with simulated replies only.
+**Status: Milestone 5 complete.** The app runs from the command line. A simple web page is planned next.
+
+- **Validates** the data, and rejects a faulty file with every problem listed.
+- **Ranks** the stations, explains the likely bottleneck and handles ties.
+- **Withholds** the ranking if stations are missing or a capacity is unknown, and says what to do next.
+- **Investigates** with an agent, using a free simulated AI by default or Claude if you choose.
+- **Checks** Claude's numbers and comparisons in Python, and keeps them apart from Claude's own unverified wording.
+
+**What live testing showed:** in early runs with Claude, every number was correct but some sentences were not. Claude misjudged comparisons between stations, and once suggested a likely bottleneck when there was too little data to name one. The comparison checks and the withheld-ranking rules were added because of this. A later live run on the tied example passed. A few successful runs do not prove that Claude is always right, so its own wording stays labelled as unverified.
 
 ## Setup (Windows PowerShell)
 
@@ -34,6 +42,7 @@ Fictional example files to try:
 | `data/example_zero_production.csv` | Valid rows, but two stations are missing, so nothing is ranked |
 | `data/example_insufficient.csv` | Missing stations, and a station with unknown capacity |
 | `data/example_painting_bottleneck.csv` | A valid file with a different bottleneck |
+| `data/example_tied_bottlenecks.csv` | Two stations tied for the lowest capacity, for different reasons |
 | `data/example_invalid.csv` | A file that is rejected, with every problem listed |
 
 ## The agent
@@ -45,7 +54,7 @@ send the question, tool list and history to the model
   -> 10 steps used: stop, with no conclusion
 ```
 
-**The AI is simulated.** `FakeModel` follows fixed rules and is not intelligent. It exists so that the loop and tools can be tested for free. It learns everything from tool results, so different data leads to a different investigation.
+**The default AI is simulated.** `FakeModel` follows fixed rules and is not intelligent. It exists so that the loop and tools can be tested for free. It learns everything from tool results, so different data leads to a different investigation.
 
 The model chooses what to look at; Python calculates every number. It can use only these five read-only tools:
 
@@ -196,7 +205,7 @@ To combine shifts, the app totals the raw minutes and units first, then calculat
 
 **Why not use the lowest OEE?** Performance falls when a station waits, so a fast station beside a slow one can have a low OEE without being the constraint.
 
-**Ties:** stations share a rank when their unrounded capacities match to within one part in a billion, which allows for tiny decimal storage errors.
+**Ties:** stations share a rank when their unrounded capacities match to within one part in a billion, which allows for tiny decimal storage errors. The evidence marks a tied station as "longest" or "lowest" only if that is true compared with every other station, including the one it is tied with.
 
 **Root causes:** the app reports where the line is limited and which capacity inputs stand out. It does not claim why.
 
@@ -234,6 +243,8 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `tests/test_llm_client.py` | Tests the Claude connection using simulated replies |
 | `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
 | `tests/test_insufficient_data.py` | Checks incomplete data, and that it leads to no AI calls |
+| `tests/test_evidence_labels.py` | Checks that "longest" and "lowest" appear only where they are true |
+| `tests/test_tied_bottlenecks.py` | Checks a realistic tie in every report, including the AI's answer form |
 | `tests/test_comparisons.py` | Recreates the real AI's three mistakes, and checks comparisons |
 | `tests/test_tools.py` | Checks the tools and refused requests |
 | `tests/test_agent.py` | Checks the loop, simulated AI and `--investigate` |

@@ -152,28 +152,44 @@ def _describe_selection(result: BottleneckResult) -> str:
 
 
 def _describe_evidence(result: BottleneckResult) -> str:
-    """Compare the three inputs to capacity with the other stations."""
-    others = result.ranking[result.ranking["rank"] > 1]
-    if others.empty:
+    """Compare the three inputs to capacity with every other station.
+
+    That includes other tied bottlenecks: two stations can share the lowest
+    capacity for different reasons, so each label must be earned separately.
+    """
+    if not result.next_stations:  # one station, or all stations tied
         return ""
 
     lines = ["Evidence (the three inputs to effective capacity):"]
     for name in result.bottlenecks:
-        station = result.ranking.loc[name]
-        cycle = station["actual_cycle_sec"]
-        lines.append(
-            f"- {name} actual cycle time: {cycle:.1f} s/unit "
-            f"(other stations: {others['actual_cycle_sec'].min():.1f} to "
-            f"{others['actual_cycle_sec'].max():.1f})"
-            + (" <- longest" if cycle > others["actual_cycle_sec"].max() else "")
-        )
-        for column in ["availability", "quality"]:
+        for column, label, extreme, text in [
+            ("actual_cycle_sec", "actual cycle time", "longest", "{:.1f}"),
+            ("availability", "availability", "lowest", "{:.1%}"),
+            ("quality", "quality", "lowest", "{:.1%}"),
+        ]:
+            values = result.ranking[column]
+            others = values.drop(name)
+            unit = " s/unit" if column == "actual_cycle_sec" else ""
             lines.append(
-                f"- {name} {column}: {station[column]:.1%} "
-                f"(other stations: {others[column].min():.1%} to {others[column].max():.1%})"
-                + (" <- lowest" if station[column] < others[column].min() else "")
+                f"- {name} {label}: {text.format(values[name])}{unit} "
+                f"(other stations: {text.format(others.min())} to {text.format(others.max())})"
+                + _extreme_label(values, name, extreme)
             )
     return "\n".join(lines)
+
+
+def _extreme_label(values: pd.Series, name: str, extreme: str) -> str:
+    """Label a station only if no other station is more extreme."""
+    most_extreme = values.max() if extreme == "longest" else values.min()
+    holders = [station for station, value in values.items() if is_tied(value, most_extreme)]
+    if name not in holders:
+        return ""
+    if len(holders) == len(values):
+        return " <- same at every station"
+    if len(holders) == 1:
+        return f" <- {extreme}"
+    sharing = " and ".join(station for station in holders if station != name)
+    return f" <- {extreme} (tied with {sharing})"
 
 
 def _describe_oee(result: BottleneckResult) -> str:
@@ -183,7 +199,9 @@ def _describe_oee(result: BottleneckResult) -> str:
     lines = ["Why not just pick the lowest OEE?"]
     for name in result.lowest_oee_stations:
         station = result.ranking.loc[name]
-        line = f"{name} has the lowest OEE ({station['oee']:.1%})"
+        sharing = [other for other in result.lowest_oee_stations if other != name]
+        tied = f", tied with {' and '.join(sharing)}" if sharing else ""
+        line = f"{name} has the lowest OEE ({station['oee']:.1%}{tied})"
         if name in result.bottlenecks:
             line += " and is also a likely bottleneck here, but the two do not always match."
         else:
