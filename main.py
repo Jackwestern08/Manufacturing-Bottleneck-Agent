@@ -2,7 +2,8 @@
 
     python main.py                  uses the sample data
     python main.py path\\to\\file.csv  uses your own file
-    python main.py --investigate    runs the simulated AI investigation
+    python main.py --investigate    runs the simulated AI investigation (free)
+    python main.py --investigate --real-ai    uses Claude (costs money)
 """
 
 import argparse
@@ -59,7 +60,13 @@ def read_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--investigate", action="store_true", help="run a simulated AI investigation (free, offline)"
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--real-ai", action="store_true", help="with --investigate: use Claude (costs money)"
+    )
+    arguments = parser.parse_args()
+    if arguments.real_ai and not arguments.investigate:
+        parser.error("--real-ai must be used together with --investigate")
+    return arguments
 
 
 def main() -> None:
@@ -78,7 +85,9 @@ def main() -> None:
             "No metrics were calculated. Fix the rows above and run again."
         )
 
-    if arguments.investigate:
+    if arguments.real_ai:
+        print_real_investigation(csv_path, data)
+    elif arguments.investigate:
         print_investigation(csv_path, data)
     else:
         print_report(csv_path, data)
@@ -89,6 +98,42 @@ def print_investigation(csv_path, data) -> None:
     print(f"\n{SIMULATION_NOTICE}\n\nInvestigating {csv_path.name} ({len(data)} rows)\n")
     result = run_agent(FakeModel(), data, on_step=lambda step: print(f"{format_step(step)}\n"))
     print(format_ending(result))
+
+
+def print_real_investigation(csv_path, data) -> None:
+    """Like print_investigation, but paid, and every claim is checked by Python."""
+    # Imported here so that the free commands never load the AI package.
+    from bottleneck_agent import llm_client
+    from bottleneck_agent.answer_check import (
+        UnreadableAnswer,
+        format_review,
+        python_result,
+        review_answer,
+    )
+
+    try:
+        model = llm_client.ClaudeModel(llm_client.read_api_key())
+    except llm_client.SetupError as error:
+        sys.exit(str(error))
+
+    # An unusual character in the AI's text should not crash an older terminal.
+    sys.stdout.reconfigure(errors="replace")
+
+    print(
+        f"\n*** REAL AI: {llm_client.MODEL} ***\n"
+        f"This costs money: at most about ${llm_client.MAX_COST_USD:.2f}, usually much less.\n"
+        "Station names and calculated results are sent to Anthropic. Use fictional data only.\n\n"
+        f"Investigating {csv_path.name} ({len(data)} rows)\n"
+    )
+    result = run_agent(model, data, on_step=lambda step: print(f"{format_step(step)}\n"))
+
+    try:
+        if result.answer is None:
+            raise UnreadableAnswer(format_ending(result))
+        print(format_review(review_answer(data, result.answer)))
+    except UnreadableAnswer as error:
+        print(f"{error}\n\nPython's own result:\n  {python_result(data)[1]}")
+    print(f"\n{model.usage_summary()}")
 
 
 def print_report(csv_path, data) -> None:

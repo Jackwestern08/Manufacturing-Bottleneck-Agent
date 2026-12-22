@@ -14,3 +14,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets tests import main.py from the project folder.
+pythonpath = ["."]

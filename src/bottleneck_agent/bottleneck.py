@@ -161,7 +161,7 @@ def _describe_evidence(result: BottleneckResult) -> str:
             f"- {name} actual cycle time: {cycle:.1f} s/unit "
             f"(other stations: {others['actual_cycle_sec'].min():.1f} to "
             f"{others['actual_cycle_sec'].max():.1f})"
-            + (" <- slowest" if cycle > others["actual_cycle_sec"].max() else "")
+            + (" <- longest" if cycle > others["actual_cycle_sec"].max() else "")
         )
         for column in ["availability", "quality"]:
             lines.append(

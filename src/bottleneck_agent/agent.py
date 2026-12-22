@@ -16,6 +16,10 @@ MAX_STEPS = 10
 QUESTION = "Which station is the likely bottleneck, and what does the data show about it?"
 
 
+class ModelError(Exception):
+    """The model could not continue. The message explains why to the user."""
+
+
 @dataclass
 class ToolCall:
     """A model's request to use a tool. It is only data; nothing has run yet."""
@@ -49,9 +53,10 @@ class Step:
 
 @dataclass
 class Investigation:
-    answer: str | None  # None means the step limit was reached first
+    answer: str | None  # None means it stopped before finishing
     steps: list[Step]
     max_steps: int
+    problem: str | None = None  # set if the model failed or reached a cost limit
 
 
 def run_agent(
@@ -75,7 +80,10 @@ def run_agent(
 
     # A "for" loop with a fixed range cannot run forever, unlike "while True".
     for number in range(1, max_steps + 1):
-        reply = model.next_reply(messages, describe_tools())
+        try:
+            reply = model.next_reply(messages, describe_tools())
+        except ModelError as error:
+            return Investigation(None, steps, max_steps, problem=str(error))
 
         if reply.tool_call is not None:
             call = reply.tool_call
@@ -124,6 +132,8 @@ def format_step(step: Step) -> str:
 
 def format_ending(investigation: Investigation) -> str:
     """Show the final answer, or say plainly that there is none."""
+    if investigation.problem:
+        return f"Investigation incomplete: {investigation.problem}\nNo conclusion is given."
     if investigation.answer is None:
         return (
             f"Investigation incomplete: stopped at the limit of {investigation.max_steps} steps "

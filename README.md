@@ -2,7 +2,7 @@
 
 A learning and portfolio project that analyzes **fictional** production data from a five-station line: Cutting, Welding, Painting, Assembly, Packaging.
 
-**Status: Milestone 4.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a **simulated** AI. No real AI model is connected yet.
+**Status: Milestone 5, in progress.** The app validates the data, calculates metrics for each station, ranks them and explains the likely bottleneck. It also has a working agent loop, driven by a free **simulated** AI by default. An option to use Claude is built and tested with simulated replies, but has **not yet been run against the real API**.
 
 ## Setup (Windows PowerShell)
 
@@ -19,7 +19,8 @@ py -3.12 -m venv "$HOME\venvs\bottleneck-agent"
 $py = "$HOME\venvs\bottleneck-agent\Scripts\python.exe"
 & $py main.py                    # sample data
 & $py main.py path\to\file.csv   # your own data, with the same columns
-& $py main.py --investigate      # simulated AI investigation
+& $py main.py --investigate      # simulated AI investigation (free)
+& $py main.py --investigate --real-ai   # Claude (costs money, needs a key)
 & $py examples\step_limit_demo.py   # an agent being stopped at its limit
 & $py -m pytest -v               # tests
 ```
@@ -58,6 +59,37 @@ The model chooses what to look at; Python calculates every number. It can use on
 - **Safety:** any other tool name, unknown station or wrong argument is refused with an error the model can read. Nothing is run.
 - **Tied bottlenecks:** all tied stations are named. The simulated AI examines the first two in detail, to stay within the step limit, and lists any it skipped.
 - **Recorded reasons are not root causes:** "Robot fault" is what someone logged for a shift. It does not say why the robot failed, and each shift has room for only one reason.
+
+## Using real AI
+
+`--investigate --real-ai` sends the investigation to Claude Haiku 5.5. **It costs money.** Nothing else in this project contacts the API.
+
+**Setup**
+
+1. Create an API key in the [Claude Console](https://platform.claude.com), buy credits, and leave auto-reload off.
+2. In Windows, search for "Edit environment variables for your account" and add a new user variable:
+   - Name: `BOTTLENECK_ANTHROPIC_API_KEY`
+   - Value: your key
+3. Close and reopen VS Code so that it can see the variable.
+
+Never put the key in a project file, a command or a chat. The project uses its own variable name because other tools, including Claude Code, may read and spend from the standard `ANTHROPIC_API_KEY`.
+
+**Spending protection**
+
+- Before each call, the app works out the most it could cost and stops if the investigation could pass **$0.05**.
+- Automatic retries are off, so one failure means one attempt.
+- Replies are limited to 4,000 tokens and investigations to 10 steps.
+- Costs shown are estimates based on prices checked on 2026-12-22, set in `llm_client.py`. The Console shows the actual bill.
+
+**Checking the AI's answer**
+
+- **Python decides the bottleneck.** Its result is shown first. If the AI disagrees, the answer is marked and its suggestions are hidden.
+- **Every number is tied to a station and metric.** The AI fills in a form, and Python looks up exactly that value. A real number given for the wrong station is marked `[WRONG]`.
+- **Digits inside sentences are flagged,** because Python cannot tell what they refer to.
+
+These checks do not cover the AI's wording. Numbers written as words, and whether an explanation or suggestion makes sense, still need a person's judgement.
+
+**Privacy:** station names, shift names, downtime reasons and calculated results are sent to Anthropic. Use fictional data only.
 
 ## Validation rules
 
@@ -152,7 +184,12 @@ Validation finds impossible data, not data that is merely wrong or suspicious. T
 | `src/bottleneck_agent/tools.py` | The five tools, and the check that only they can run |
 | `src/bottleneck_agent/agent.py` | The agent loop, step limit and step display |
 | `src/bottleneck_agent/fake_model.py` | The simulated AI |
+| `src/bottleneck_agent/llm_client.py` | Talks to Claude, and enforces the cost limit |
+| `src/bottleneck_agent/answer_check.py` | Checks the real AI's answer against Python |
 | `examples/step_limit_demo.py` | Shows a stuck agent being stopped |
+| `tests/conftest.py` | Hides API keys from all tests and blocks internet access |
+| `tests/test_llm_client.py` | Tests the Claude connection using simulated replies |
+| `tests/test_answer_check.py` | Checks that wrong AI answers are caught |
 | `tests/test_tools.py` | Checks the tools and refused requests |
 | `tests/test_agent.py` | Checks the loop, simulated AI and `--investigate` |
 | `tests/test_bottleneck.py` | Checks the ranking, ties and explanation |
